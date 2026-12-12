@@ -595,17 +595,13 @@ fun AppDrawerSheet(
                         }
                     }
 
-                    AnimatedVisibility(
-                        visible = activeLetter != null,
-                        enter = scaleIn(LumenMotion.snappy(speed, reducedMotion), initialScale = 0.7f) +
-                            fadeIn(LumenMotion.snappy(speed, reducedMotion)),
-                        exit = scaleOut(LumenMotion.snappy(speed, reducedMotion), targetScale = 0.75f) +
-                            fadeOut(LumenMotion.snappy(speed, reducedMotion)),
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(end = 42.dp)
-                    ) {
-                        GlassCard(
+                    if (activeLetter != null) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 42.dp)
+                        ) {
+                            GlassCard(
                             shape = CircleShape,
                             dense = true,
                             elevationLevel = LumenElevation.Dialog,
@@ -618,6 +614,7 @@ fun AppDrawerSheet(
                                     fontSize = 26.sp,
                                     fontWeight = FontWeight.Bold
                                 )
+                            }
                             }
                         }
                     }

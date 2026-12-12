@@ -418,11 +418,7 @@ fun IconTile(
                 )
             }
 
-            AnimatedVisibility(
-                visible = showBadges && notificationCount > 0,
-                enter = scaleIn(LumenMotion.snappy(speed, reducedMotion)) + fadeIn(LumenMotion.snappy(speed, reducedMotion)),
-                exit = scaleOut(LumenMotion.snappy(speed, reducedMotion)) + fadeOut(LumenMotion.snappy(speed, reducedMotion))
-            ) {
+            if (showBadges && notificationCount > 0) {
                 Box(
                     modifier = Modifier
                         .offset(x = 2.dp, y = (-2).dp)
