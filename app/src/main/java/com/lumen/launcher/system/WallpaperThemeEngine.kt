@@ -88,6 +88,19 @@ class WallpaperThemeEngine(private val context: Context) {
         }
     }
 
+    fun applyBundledWallpaper(drawableResId: Int, onResult: (Boolean) -> Unit) {
+        scope.launch {
+            val ok = runCatching {
+                wallpaperManager.setResource(drawableResId)
+                true
+            }.getOrDefault(false)
+            if (ok) {
+                refreshFromSystem(null, forceReblur = true)
+            }
+            Handler(Looper.getMainLooper()).post { onResult(ok) }
+        }
+    }
+
     fun refreshFromSystem(overrideColors: WallpaperColors? = null, forceReblur: Boolean = false) {
         scope.launch {
             val colors = overrideColors ?: runCatching {

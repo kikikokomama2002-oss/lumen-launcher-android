@@ -60,7 +60,7 @@ fun HeroClockHeader(
     val nowDate = remember(nowMs / 60_000L) { Date(nowMs) }
 
     val textShadow = remember(colors.homeTextShadow) {
-        Shadow(color = colors.homeTextShadow, offset = Offset(0f, 2f), blurRadius = 8f)
+        Shadow(color = colors.homeTextShadow, offset = Offset(0f, 1.5f), blurRadius = 5f)
     }
 
     Column(
@@ -74,58 +74,53 @@ fun HeroClockHeader(
                     context.startActivity(Intent(AlarmClock.ACTION_SHOW_ALARMS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
             }
-            // Aligned with 16dp outer grid margin (grid box already adds 16dp)
-            .padding(horizontal = 4.dp, vertical = 8.dp),
+            .padding(horizontal = 4.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.Start
     ) {
         Text(
-            text = timeFormat.format(nowDate),
-            color = colors.homeTextColor,
-            fontFamily = LumenDisplayFamily,
-            fontSize = 64.sp,
-            lineHeight = 66.sp,
-            fontWeight = FontWeight.Light,
-            letterSpacing = (-2.6).sp,
-            style = TextStyle(fontFeatureSettings = "tnum", shadow = textShadow)
+            text = dateFormat.format(nowDate),
+            color = colors.homeTextColor.copy(alpha = 0.88f),
+            fontFamily = LumenSansFamily,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            letterSpacing = (-0.1).sp,
+            style = TextStyle(shadow = textShadow)
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(2.dp))
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom
         ) {
             Text(
-                text = dateFormat.format(nowDate),
-                color = colors.homeTextColor.copy(alpha = 0.86f),
-                fontFamily = LumenSansFamily,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.Medium,
-                style = TextStyle(shadow = textShadow)
-            )
-            Text(
-                text = "·",
-                color = colors.homeTextColor.copy(alpha = 0.50f),
-                fontSize = 13.5.sp
-            )
-            Text(
-                text = "${telemetry.batteryPercent}%${if (telemetry.isCharging) " +" else ""}",
-                color = colors.homeTextColor.copy(alpha = 0.78f),
-                fontFamily = LumenMonoFamily,
-                fontSize = 12.sp,
+                text = timeFormat.format(nowDate),
+                color = colors.homeTextColor,
+                fontFamily = LumenDisplayFamily,
+                fontSize = 54.sp,
+                lineHeight = 56.sp,
+                fontWeight = FontWeight.Light,
+                letterSpacing = (-2.0).sp,
                 style = TextStyle(fontFeatureSettings = "tnum", shadow = textShadow)
             )
-            telemetry.nextAlarmEpochMs?.let { alarmMs ->
+            Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = "·",
-                    color = colors.homeTextColor.copy(alpha = 0.50f),
-                    fontSize = 13.5.sp
-                )
-                Text(
-                    text = "Alarm ${alarmFormat.format(Date(alarmMs))}",
-                    color = colors.homeTextColor.copy(alpha = 0.78f),
+                    text = "${telemetry.batteryPercent}%${if (telemetry.isCharging) " · Charging" else ""}",
+                    color = colors.homeTextColor.copy(alpha = 0.84f),
                     fontFamily = LumenMonoFamily,
                     fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
                     style = TextStyle(fontFeatureSettings = "tnum", shadow = textShadow)
                 )
+                telemetry.nextAlarmEpochMs?.let { alarmMs ->
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Alarm ${alarmFormat.format(Date(alarmMs))}",
+                        color = colors.homeTextColor.copy(alpha = 0.78f),
+                        fontFamily = LumenMonoFamily,
+                        fontSize = 11.sp,
+                        style = TextStyle(fontFeatureSettings = "tnum", shadow = textShadow)
+                    )
+                }
             }
         }
     }

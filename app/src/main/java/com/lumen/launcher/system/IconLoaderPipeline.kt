@@ -72,7 +72,8 @@ class IconLoaderPipeline(private val context: Context) {
         isSuspended: Boolean,
         isWorkProfile: Boolean,
         themedMonochrome: Boolean = false,
-        accentArgb: Int = 0xFF4B6D9B.toInt(),
+        showIconFrames: Boolean = false,
+        accentArgb: Int = 0xFF1E6EE8.toInt(),
         surfaceTintArgb: Int = 0xFFEAF0F8.toInt(),
         sizePx: Int = 168
     ): Bitmap = withContext(Dispatchers.IO) {
@@ -83,6 +84,7 @@ class IconLoaderPipeline(private val context: Context) {
             append('#').append(iconPackPackage ?: "system")
             append('#').append(customIconUri ?: "default")
             append('#').append(if (isSuspended) "susp" else "act")
+            append('#').append(if (showIconFrames) "framed" else "unframed")
             append('#').append(if (themedMonochrome) "mono_${accentArgb}_$surfaceTintArgb" else "color")
         }
 
@@ -106,6 +108,7 @@ class IconLoaderPipeline(private val context: Context) {
             isSuspended = isSuspended,
             isWorkProfile = isWorkProfile,
             themedMonochrome = themedMonochrome,
+            showIconFrames = showIconFrames,
             accentArgb = accentArgb,
             surfaceTintArgb = surfaceTintArgb,
             sizePx = sizePx
@@ -129,6 +132,7 @@ class IconLoaderPipeline(private val context: Context) {
         isSuspended: Boolean,
         isWorkProfile: Boolean,
         themedMonochrome: Boolean,
+        showIconFrames: Boolean,
         accentArgb: Int,
         surfaceTintArgb: Int,
         sizePx: Int
@@ -147,7 +151,20 @@ class IconLoaderPipeline(private val context: Context) {
         if (themedMonochrome) {
             renderMonochromeTile(layerCanvas, rawDrawable, accentArgb, surfaceTintArgb, sizePx)
         } else if (rawDrawable != null) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && rawDrawable is AdaptiveIconDrawable) {
+            if (showIconFrames) {
+                val frameBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(
+                        0f, 0f, 0f, sizePx.toFloat(),
+                        Color.argb(252, 255, 255, 255),
+                        Color.argb(248, 240, 244, 250),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                layerCanvas.drawRect(0f, 0f, sizePx.toFloat(), sizePx.toFloat(), frameBg)
+                val pad = (sizePx * 0.14f).toInt()
+                rawDrawable.setBounds(pad, pad, sizePx - pad, sizePx - pad)
+                rawDrawable.draw(layerCanvas)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && rawDrawable is AdaptiveIconDrawable) {
                 val inset = (-sizePx * 0.18f).toInt()
                 rawDrawable.background?.let { bg ->
                     bg.setBounds(inset, inset, sizePx - inset, sizePx - inset)
@@ -162,8 +179,8 @@ class IconLoaderPipeline(private val context: Context) {
                 val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     shader = LinearGradient(
                         0f, 0f, 0f, sizePx.toFloat(),
-                        Color.argb(250, 246, 248, 252),
-                        Color.argb(245, 222, 228, 238),
+                        Color.argb(250, 248, 250, 253),
+                        Color.argb(245, 232, 237, 246),
                         Shader.TileMode.CLAMP
                     )
                 }

@@ -1,18 +1,18 @@
 # Lumen Launcher (Android 10+ / API 29–34)
 
-A luminous, frosted-glass Android home screen engineered specifically for **Android 10 (API 29)** through **Android 14 (API 34)** using Kotlin, Jetpack Compose, Room, and DataStore.
+A bright, calm, rounded custom Android home screen built for **Android 10 (API 29)** through **Android 14 (API 34)** using Kotlin, Jetpack Compose, Room, and DataStore—combining serene One UI Home ergonomics with 100% original typography (`Plus Jakarta Sans`), vector icons, and wallpapers.
 
 ---
 
 ## Key Features
-- **True Android 10 Frosted Glass**: Uses a cached `1/8`-scale `FastStackBlur` + procedural noise/grain overlay re-rendered only when the system wallpaper changes—delivering real glass refraction on API 29 without `RenderEffect` or `READ_EXTERNAL_STORAGE`.
-- **Dynamic Wallpaper Palette**: Extracts 6-tone tonal scales via `Palette` and `WallpaperManager.OnColorsChangedListener` (with `WallpaperColors` fallback when OEMs restrict drawable access) plus WCAG AA adaptive scrims.
-- **Multi-Profile App Engine (`LauncherApps`)**: Lists personal and work-profile apps (with briefcase badge), reacts live to install/uninstall/update/suspend events, and launches with `makeClipRevealAnimation`.
-- **Paged Home Grid & Persistent Dock**: Default `5×6` grid + `5`-slot frosted dock, spring-animated drag-and-drop reflow, drop-on-icon folder creation, edge-drag page switching with `setSystemGestureExclusionRects`, and top Remove/Uninstall targets.
-- **1:1 App Drawer & Universal Search**: Finger-tracked vertical drawer, alphabetical scrubber with floating letter bubble, recent apps strip, smart categories, fuzzy & Pinyin-agnostic search across apps, dynamic shortcuts, and launcher settings, plus hide & biometric lock.
-- **Full `AppWidgetHost` Support**: Bind permission flow, configure activity support, grid-snapping resize handles, grouped live-preview picker, and manual superellipse rounded-corner clipping on Android 10–11.
-- **Smart Feed Page**: Left-most page featuring collapsible, reorderable glass cards for Calendar agenda (optional permission), active Media Session playback controls, Battery + Quick Settings panels, and Recently Used apps.
-- **Configurable Gestures & Settings Studio**: Customize grid size, dock count, 5 icon shapes (`Squircle`, `Rounded`, `Circle`, `Teardrop`, `Hexagon`), ADW/Nova/Apex `appfilter.xml` icon packs, Light/Dark/Auto/**AMOLED Black** themes, blur strength, spring speed, and JSON backup/restore.
+- **True Android 10 Frosted Surfaces**: Uses a cached `1/8`-scale `FastStackBlur` bitmap re-rendered only when the wallpaper changes—delivering smooth frosted dock and search-pill blur on API 29 without `RenderEffect` or `READ_EXTERNAL_STORAGE`.
+- **Light Hero, Charcoal Dark & AMOLED Black**: Defaults to a bright neutral light palette (`#F6F7F9` / `#FFFFFF` / `#1E6EE8`) with dynamic wallpaper palettes (`Sky Bloom`, `Mint Breeze`, `Midnight Silk`), charcoal Dark mode, and true `#000000` AMOLED Black.
+- **Home Screen & Borderless Frosted Dock**: Default `5×5` grid (`4×5`, `4×6`, `5×5`, `5×6`, `6×6` presets) + `5`-slot borderless translucent dock, optional Apps button, optional top Google / Finder pill, squircle icons with optional **"Show icons in frames"** uniform backing, and red notification badges (number / dot / off).
+- **3×3 Tinted Folders & Multi-Select**: Closed folders render a crisp 3×3 mini preview grid; open folders expand as centered spring popups with editable titles, 9-per-page pagination, and 5 folder tint swatches (`White`, `Mint`, `Blue`, `Peach`, `Lavender`). Long-press popup includes **Select** for multi-app folder grouping or bulk removal.
+- **Pinch / Long-Press Edit Mode**: Dims the wallpaper cleanly and reveals horizontal page preview cards with left/right page reordering, page deletion, `+` page creation, soft grid borders, layout lock support, and bottom Wallpaper / Widgets / Settings tools.
+- **Apps Screen (Vertical or Horizontal Pages)**: Swipe up anywhere on Home (or swipe down if configured) to open the Apps screen in either continuous **Vertical** scroll with an A–Z scrubber or **Horizontal Pages** (`HorizontalPager`), with configurable `4×5`–`5×6` grids, fuzzy + Pinyin search, hide/lock vault, and smart categories.
+- **Now Brief Feed & Full `AppWidgetHost`**: Left-most feed page with soft, collapsible, drag-reorderable cards for schedule, media controls, battery, and recents, plus full `AppWidgetHostView` binding, configure flow, and grid-snapping resize handles.
+- **Collapsing Home Screen Settings**: Large collapsing header, grouped rounded cards, spring-animated pill switches, backup/restore JSON, and `"Set as default home"`.
 
 ---
 
@@ -31,15 +31,15 @@ cd android-launcher
 
 ### Setting Lumen as Default Launcher
 1. Install the debug or release APK onto your Android 10+ device (`adb install app/build/outputs/apk/debug/app-debug.apk`).
-2. Open **Lumen** from the app drawer to complete the 4-screen onboarding flow, or open **Settings → Apps & notifications → Default apps → Home app** and select **Lumen**.
-3. Grant **Notification Access** when prompted if you want unread icon dots/counts and Smart Feed media controls.
+2. Open **Lumen** from the Apps screen to complete onboarding, or open **Settings → Apps → Default apps → Home app** and select **Lumen**.
+3. Grant **Notification Access** when prompted for unread badges and Now Brief media controls.
 
 ---
 
 ## Architecture Overview
-- `com.lumen.launcher.domain`: Pure Kotlin models (`HomeItem`, `AppEntry`, `LauncherPreferences`) and deterministic engines (`GridPlacementEngine`, `SearchMatcher`).
-- `com.lumen.launcher.data`: Room (`LumenDatabase`, `LauncherDao` with 72-hour missing-app grace period), `PreferencesDataStore`, `LayoutRepository`, `SmartFeedRepository`.
-- `com.lumen.launcher.system`: `LauncherAppsMonitor`, `IconLoaderPipeline` (LRU + PNG disk cache + adaptive/legacy/icon-pack renderer), `WallpaperThemeEngine`, `LumenNotificationListenerService`, optional `LumenAccessibilityService`, `PinConfirmActivity`.
+- `com.lumen.launcher.domain`: Pure Kotlin models (`HomeItem`, `AppEntry`, `LauncherPreferences`, `FolderTint`, `TopSearchBarMode`, `DrawerLayoutMode`) and deterministic engines (`GridPlacementEngine`, `SearchMatcher`).
+- `com.lumen.launcher.data`: Room (`LumenDatabase` v2, `LauncherDao` with 72-hour missing-app grace period), `PreferencesDataStore`, `LayoutRepository`, `SmartFeedRepository`.
+- `com.lumen.launcher.system`: `LauncherAppsMonitor`, `IconLoaderPipeline` (LRU + PNG disk cache + uniform icon frames + icon-pack support), `WallpaperThemeEngine`, `LumenNotificationListenerService`, optional `LumenAccessibilityService`, `PinConfirmActivity`.
 - `com.lumen.launcher.widgets`: `LumenAppWidgetHost`, `WidgetContainerView`, `AppWidgetPickerSheet`.
 - `com.lumen.launcher.ui` & `settings`: Jetpack Compose screens (`HomeWorkspace`, `AppDrawerSheet`, `SmartFeedPage`, `FolderOverlay`, `ShortcutPopupOverlay`, `OnboardingFlow`, `SettingsScreen`).
 

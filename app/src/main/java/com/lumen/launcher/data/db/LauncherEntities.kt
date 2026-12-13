@@ -21,7 +21,8 @@ data class HomeItemEntity(
     val label: String,
     val appWidgetId: Int,
     val shortcutId: String?,
-    val placeholderUntilEpochMs: Long?
+    val placeholderUntilEpochMs: Long?,
+    val folderColor: String = "WHITE"
 )
 
 @Entity(tableName = "folder_children")

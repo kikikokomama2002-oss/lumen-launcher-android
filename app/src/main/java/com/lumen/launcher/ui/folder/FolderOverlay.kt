@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.boundsInWindow
@@ -48,18 +50,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumen.launcher.domain.model.AppEntry
 import com.lumen.launcher.domain.model.FolderChildItem
+import com.lumen.launcher.domain.model.FolderTint
 import com.lumen.launcher.domain.model.HomeItem
 import com.lumen.launcher.domain.model.LauncherPreferences
 import com.lumen.launcher.system.IconLoaderPipeline
-import com.lumen.launcher.ui.components.GlassCard
 import com.lumen.launcher.ui.components.IconTile
 import com.lumen.launcher.ui.theme.LocalAnimSpeed
 import com.lumen.launcher.ui.theme.LocalReducedMotion
-import com.lumen.launcher.ui.theme.LumenElevation
 import com.lumen.launcher.ui.theme.LumenMotion
 import com.lumen.launcher.ui.theme.LumenSansFamily
 import com.lumen.launcher.ui.theme.LumenShapes
 import com.lumen.launcher.ui.theme.LumenTheme
+import com.lumen.launcher.util.HapticController
+import com.lumen.launcher.util.LumenHaptic
 
 @Composable
 fun FolderOverlay(
@@ -69,6 +72,7 @@ fun FolderOverlay(
     iconLoader: IconLoaderPipeline,
     isEditMode: Boolean,
     onRenameFolder: (String, String) -> Unit,
+    onSetFolderTint: (String, FolderTint) -> Unit,
     onLaunchChild: (FolderChildItem, View?, Rect?) -> Unit,
     onRemoveChild: (String, String) -> Unit,
     onDismiss: () -> Unit
@@ -89,11 +93,15 @@ fun FolderOverlay(
         var titleText by remember(currentFolder.id, currentFolder.title) { mutableStateOf(currentFolder.title) }
         val pages = remember(currentFolder.children) { currentFolder.children.chunked(9).ifEmpty { listOf(emptyList()) } }
         val pagerState = rememberPagerState(pageCount = { pages.size })
+        val surfaceTint = remember(currentFolder.folderTint, colors.isDark) {
+            if (colors.isDark && currentFolder.folderTint == FolderTint.WHITE) Color(0xEC1C1C1E)
+            else Color(currentFolder.folderTint.swatchArgb).copy(alpha = if (colors.isDark) 0.24f else 0.94f)
+        }
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.36f))
+                .background(Color.Black.copy(alpha = 0.34f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -101,13 +109,14 @@ fun FolderOverlay(
                 ),
             contentAlignment = Alignment.Center
         ) {
-            GlassCard(
-                shape = LumenShapes.Sheet,
-                dense = true,
-                elevationLevel = LumenElevation.Sheet,
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp)
+                    .shadow(16.dp, LumenShapes.Sheet, clip = false, ambientColor = Color.Black.copy(alpha = 0.16f))
+                    .clip(LumenShapes.Sheet)
+                    .background(if (colors.isDark) Color(0xF01C1C1E) else Color.White)
+                    .background(surfaceTint)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -118,26 +127,52 @@ fun FolderOverlay(
                     modifier = Modifier.fillMaxWidth().padding(20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    BasicTextField(
-                        value = titleText,
-                        onValueChange = {
-                            titleText = it
-                            onRenameFolder(currentFolder.id, it)
-                        },
-                        singleLine = true,
-                        cursorBrush = SolidColor(colors.accent),
-                        textStyle = TextStyle(
-                            color = colors.onSurface,
-                            fontFamily = LumenSansFamily,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .padding(vertical = 6.dp)
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        BasicTextField(
+                            value = titleText,
+                            onValueChange = {
+                                titleText = it
+                                onRenameFolder(currentFolder.id, it)
+                            },
+                            singleLine = true,
+                            cursorBrush = SolidColor(colors.accent),
+                            textStyle = TextStyle(
+                                color = colors.onSurface,
+                                fontFamily = LumenSansFamily,
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Start
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .padding(vertical = 6.dp, horizontal = 4.dp)
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FolderTint.entries.forEach { tint ->
+                                val selected = currentFolder.folderTint == tint
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(tint.swatchArgb))
+                                        .border(
+                                            width = if (selected) 2.dp else 1.dp,
+                                            color = if (selected) colors.accent else Color.Black.copy(alpha = 0.14f),
+                                            shape = CircleShape
+                                        )
+                                        .clickable {
+                                            HapticController.perform(view, LumenHaptic.TICK)
+                                            onSetFolderTint(currentFolder.id, tint)
+                                        }
+                                )
+                            }
+                        }
+                    }
 
                     Spacer(Modifier.height(14.dp))
 
@@ -192,7 +227,8 @@ fun FolderOverlay(
                                                     isEditMode = isEditMode,
                                                     isDragged = false,
                                                     onHomeSurface = false,
-                                                    themedMonochrome = preferences.themedMonochromeIcons
+                                                    themedMonochrome = preferences.themedMonochromeIcons,
+                                                    showIconFrames = preferences.showIconFrames
                                                 )
                                                 if (isEditMode) {
                                                     Box(

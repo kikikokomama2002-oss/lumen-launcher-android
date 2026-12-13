@@ -92,6 +92,8 @@ class LauncherAppsMonitor(private val context: Context) {
         return userManager.getUserForSerialNumber(serial) ?: myUser
     }
 
+    fun getSerialForUser(user: UserHandle): Long = userManager.getSerialNumberForUser(user)
+
     fun reloadAllApps() {
         val profiles = runCatching { userManager.userProfiles }.getOrElse { listOf(myUser) }
         val collected = mutableListOf<AppEntry>()
@@ -108,13 +110,14 @@ class LauncherAppsMonitor(private val context: Context) {
                 val isSuspended = (appInfo.flags and ApplicationInfo.FLAG_SUSPENDED) != 0
                 val isDisabled = !appInfo.enabled
                 val key = "${info.componentName.flattenToString()}#$serial"
+                val label = info.label?.toString() ?: info.componentName.shortClassName
                 collected += AppEntry(
                     componentKey = key,
                     packageName = info.componentName.packageName,
                     className = info.componentName.className,
                     userSerial = serial,
-                    label = info.label?.toString() ?: info.componentName.shortClassName,
-                    category = mapCategory(appInfo),
+                    label = label,
+                    category = mapCategory(appInfo, info.componentName.packageName, label, isWork),
                     isWorkProfile = isWork,
                     isSuspended = isSuspended,
                     isDisabled = isDisabled
@@ -244,20 +247,46 @@ class LauncherAppsMonitor(private val context: Context) {
         return null
     }
 
-    private fun mapCategory(appInfo: ApplicationInfo): AppCategory {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return AppCategory.OTHER
-        return when (appInfo.category) {
-            ApplicationInfo.CATEGORY_SOCIAL,
-            ApplicationInfo.CATEGORY_NEWS -> AppCategory.COMMUNICATION
-            ApplicationInfo.CATEGORY_AUDIO,
-            ApplicationInfo.CATEGORY_VIDEO,
-            ApplicationInfo.CATEGORY_IMAGE,
-            ApplicationInfo.CATEGORY_GAME -> AppCategory.MEDIA
-            ApplicationInfo.CATEGORY_PRODUCTIVITY -> AppCategory.PRODUCTIVITY
-            ApplicationInfo.CATEGORY_MAPS,
-            ApplicationInfo.CATEGORY_ACCESSIBILITY -> AppCategory.UTILITIES
-            else -> AppCategory.OTHER
+    private fun mapCategory(
+        appInfo: ApplicationInfo,
+        packageName: String,
+        label: String,
+        isWorkProfile: Boolean
+    ): AppCategory {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            when (appInfo.category) {
+                ApplicationInfo.CATEGORY_SOCIAL,
+                ApplicationInfo.CATEGORY_NEWS -> return AppCategory.COMMUNICATION
+                ApplicationInfo.CATEGORY_AUDIO,
+                ApplicationInfo.CATEGORY_VIDEO,
+                ApplicationInfo.CATEGORY_IMAGE,
+                ApplicationInfo.CATEGORY_GAME -> return AppCategory.MEDIA
+                ApplicationInfo.CATEGORY_PRODUCTIVITY -> return AppCategory.PRODUCTIVITY
+                ApplicationInfo.CATEGORY_MAPS,
+                ApplicationInfo.CATEGORY_ACCESSIBILITY -> return AppCategory.UTILITIES
+            }
         }
+        return classifyAppByMetadata(packageName, label, isWorkProfile)
+    }
+
+    companion object {
+        fun classifyAppByMetadata(packageName: String, label: String, isWorkProfile: Boolean = false): AppCategory {
+            if (isWorkProfile) return AppCategory.PRODUCTIVITY
+            val hay = "${packageName.lowercase()} ${label.lowercase()}"
+            return when {
+                hay.containsAny("dialer", "phone", "messaging", "sms", "mms", "contacts", "whatsapp", "telegram", "signal", "wechat", "tencent.mm", "discord", "slack", "messenger", "chat", "mail", "gmail", "outlook") ->
+                    AppCategory.COMMUNICATION
+                hay.containsAny("camera", "photo", "gallery", "music", "spotify", "audio", "podcast", "video", "youtube", "vlc", "player", "radio", "fm") ->
+                    AppCategory.MEDIA
+                hay.containsAny("calendar", "note", "docs", "drive", "sheets", "slides", "office", "notion", "todo", "task", "work", "keep") ->
+                    AppCategory.PRODUCTIVITY
+                hay.containsAny("clock", "alarm", "calculator", "files", "documentsui", "browser", "chrome", "fenix", "firefox", "maps", "weather", "settings", "compass", "terminal") ->
+                    AppCategory.UTILITIES
+                else -> AppCategory.OTHER
+            }
+        }
+
+        private fun String.containsAny(vararg tokens: String): Boolean = tokens.any { this.contains(it) }
     }
 
     fun isPackageLaunchable(packageName: String, className: String, userSerial: Long): Boolean {

@@ -94,14 +94,27 @@ class LumenNotificationListenerService : NotificationListenerService() {
             return
         }
         val meta = ctrl.metadata
-        val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE) ?: return
-        val artist = meta.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: ""
-        val isPlaying = ctrl.playbackState?.state == PlaybackState.STATE_PLAYING
+        val playbackState = ctrl.playbackState?.state
+        val isPlaying = playbackState == PlaybackState.STATE_PLAYING
+        val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)
+            ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+        if (title.isNullOrBlank()) {
+            if (!isPlaying && playbackState != PlaybackState.STATE_PAUSED) {
+                _activeMedia.value = null
+                return
+            }
+        }
+        val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            ?: meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
+            ?: ""
+        val art = meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+            ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
         _activeMedia.value = ActiveMediaState(
-            title = title,
+            title = title?.takeIf { it.isNotBlank() } ?: "Active Media",
             artist = artist,
             packageName = ctrl.packageName,
-            isPlaying = isPlaying
+            isPlaying = isPlaying,
+            albumArt = art
         )
     }
 

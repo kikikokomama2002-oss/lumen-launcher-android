@@ -13,6 +13,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,6 +35,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -40,7 +45,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,9 +52,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
@@ -59,12 +66,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumen.launcher.domain.model.AppEntry
 import com.lumen.launcher.domain.model.GestureAction
 import com.lumen.launcher.domain.model.HomeItem
 import com.lumen.launcher.domain.model.SmartFeedCardType
+import com.lumen.launcher.domain.model.TopSearchBarMode
 import com.lumen.launcher.system.IconLoaderPipeline
 import com.lumen.launcher.ui.LauncherUiState
 import com.lumen.launcher.ui.components.FolderPreviewTile
@@ -73,6 +82,7 @@ import com.lumen.launcher.ui.components.IconTile
 import com.lumen.launcher.ui.components.LumenVectors
 import com.lumen.launcher.ui.smartfeed.SmartFeedPage
 import com.lumen.launcher.ui.theme.LocalAnimSpeed
+import com.lumen.launcher.ui.theme.LocalBlurWallpaper
 import com.lumen.launcher.ui.theme.LocalReducedMotion
 import com.lumen.launcher.ui.theme.LumenElevation
 import com.lumen.launcher.ui.theme.LumenMotion
@@ -105,6 +115,14 @@ fun HomeWorkspace(
     onUninstallApp: (AppEntry) -> Unit,
     onResizeWidget: (String, Int, Int) -> Unit,
     onToggleEditMode: (Boolean) -> Unit,
+    onAddHomePage: () -> Int,
+    onReorderHomePage: (Int, Int) -> Unit,
+    onDeleteHomePage: (Int) -> Unit,
+    onToggleSelectItem: (String) -> Unit,
+    onClearSelection: () -> Unit,
+    onGroupSelectedIntoFolder: () -> Unit,
+    onRemoveSelectedItems: () -> Unit,
+    onLaunchGoogleSearch: () -> Unit,
     onOpenWidgetPicker: () -> Unit,
     onOpenWallpaperPicker: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -117,6 +135,8 @@ fun HomeWorkspace(
     modifier: Modifier = Modifier
 ) {
     val colors = LumenTheme.colors
+    val blurBitmap = LocalBlurWallpaper.current
+    val blurImage = remember(blurBitmap) { blurBitmap?.asImageBitmap() }
     val view = LocalView.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -136,7 +156,13 @@ fun HomeWorkspace(
     var removeZoneBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     var uninstallZoneBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
 
-    // Edge-drag auto page switch on Android 10+ with gesture exclusion
+    val editDimAlpha by animateFloatAsState(
+        targetValue = if (state.isEditMode) 0.24f else 0f,
+        animationSpec = LumenMotion.fluid(speed, reducedMotion),
+        label = "editWallpaperDim"
+    )
+
+    // Edge-drag auto page switch (and create new page on last page) on Android 10+
     LaunchedEffect(draggedItem != null, dragPointerWindow) {
         val item = draggedItem ?: return@LaunchedEffect
         val edgePx = with(density) { 36.dp.toPx() }
@@ -147,12 +173,58 @@ fun HomeWorkspace(
                 HapticController.perform(view, LumenHaptic.TICK)
                 pagerState.animateScrollToPage(pagerState.currentPage - 1)
             }
-        } else if (dragPointerWindow.x > screenWidth - edgePx && pagerState.currentPage < pagerState.pageCount - 1) {
+        } else if (dragPointerWindow.x > screenWidth - edgePx && pagerState.currentPage >= 1) {
             delay(550)
             if (draggedItem?.id == item.id) {
                 HapticController.perform(view, LumenHaptic.TICK)
-                pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                if (pagerState.currentPage < pagerState.pageCount - 1) {
+                    pagerState.animateScrollToPage(pagerState.currentPage + 1)
+                } else {
+                    val newHomeIdx = onAddHomePage()
+                    pagerState.animateScrollToPage(newHomeIdx + 1)
+                }
             }
+        }
+    }
+
+    val activeHoverGridCell = remember(
+        draggedItem,
+        dragPointerWindow,
+        gridBoundsPx,
+        pagerState.currentPage,
+        state.preferences.gridColumns,
+        state.preferences.gridRows
+    ) {
+        val active = draggedItem
+        val currentHome = pagerState.currentPage - 1
+        if (active == null || currentHome < 0 ||
+            removeZoneBounds.contains(dragPointerWindow) ||
+            uninstallZoneBounds.contains(dragPointerWindow) ||
+            dockBoundsPx.contains(dragPointerWindow) ||
+            !gridBoundsPx.contains(dragPointerWindow)
+        ) {
+            null
+        } else {
+            val relX = ((dragPointerWindow.x - gridBoundsPx.left) / gridBoundsPx.width.coerceAtLeast(1f)).coerceIn(0f, 0.999f)
+            val relY = ((dragPointerWindow.y - gridBoundsPx.top) / gridBoundsPx.height.coerceAtLeast(1f)).coerceIn(0f, 0.999f)
+            val cx = (relX * state.preferences.gridColumns).toInt().coerceIn(0, state.preferences.gridColumns - 1)
+            val cy = (relY * state.preferences.gridRows).toInt().coerceIn(0, state.preferences.gridRows - 1)
+            cx to cy
+        }
+    }
+
+    val activeHoverDockSlot = remember(
+        draggedItem,
+        dragPointerWindow,
+        dockBoundsPx,
+        state.preferences.dockCount
+    ) {
+        val active = draggedItem
+        if (active == null || active is HomeItem.Widget || !dockBoundsPx.contains(dragPointerWindow)) {
+            null
+        } else {
+            val relX = ((dragPointerWindow.x - dockBoundsPx.left) / dockBoundsPx.width.coerceAtLeast(1f)).coerceIn(0f, 0.999f)
+            (relX * state.preferences.dockCount).toInt().coerceIn(0, state.preferences.dockCount - 1)
         }
     }
 
@@ -170,7 +242,7 @@ fun HomeWorkspace(
     Box(
         modifier = modifier
             .fillMaxSize()
-            // Multi-touch pinch for overview / edit mode
+            .background(Color.Black.copy(alpha = editDimAlpha))
             .pointerInput(state.preferences.pinchGesture) {
                 detectTransformGestures { _, _, zoom, _ ->
                     if (zoom < 0.86f) {
@@ -178,7 +250,42 @@ fun HomeWorkspace(
                     }
                 }
             }
-            // Empty canvas double tap + vertical swipe gestures
+            .pointerInput(state.preferences.twoFingerSwipeUpGesture) {
+                if (state.preferences.twoFingerSwipeUpGesture != GestureAction.NONE) {
+                    val thresholdPx = with(density) { 72.dp.toPx() }
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        var trackingTwo = false
+                        var startAvgY = 0f
+                        var startSpread = 0f
+                        var triggered = false
+                        while (!triggered) {
+                            val event = awaitPointerEvent()
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.isEmpty()) break
+                            if (pressed.size == 2) {
+                                val avgY = (pressed[0].position.y + pressed[1].position.y) * 0.5f
+                                val spread = (pressed[0].position - pressed[1].position).getDistance()
+                                if (!trackingTwo) {
+                                    trackingTwo = true
+                                    startAvgY = avgY
+                                    startSpread = spread
+                                } else {
+                                    val dy = avgY - startAvgY
+                                    val spreadDelta = abs(spread - startSpread)
+                                    if (dy < -thresholdPx && spreadDelta < thresholdPx * 0.65f) {
+                                        triggered = true
+                                        pressed.forEach { it.consume() }
+                                        onExecuteGesture(state.preferences.twoFingerSwipeUpGesture)
+                                    }
+                                }
+                            } else {
+                                trackingTwo = false
+                            }
+                        }
+                    }
+                }
+            }
             .pointerInput(state.preferences.doubleTapGesture) {
                 detectTapGestures(
                     onDoubleTap = { onExecuteGesture(state.preferences.doubleTapGesture) },
@@ -188,7 +295,11 @@ fun HomeWorkspace(
                     }
                 )
             }
-            .pointerInput(state.preferences.swipeUpGesture, state.preferences.swipeDownGesture) {
+            .pointerInput(
+                state.preferences.swipeUpGesture,
+                state.preferences.swipeDownForNotifications,
+                state.preferences.swipeDownGesture
+            ) {
                 var totalDy = 0f
                 detectVerticalDragGestures(
                     onDragStart = { totalDy = 0f },
@@ -197,34 +308,48 @@ fun HomeWorkspace(
                             totalDy += dragAmount
                             if (totalDy < -12f) {
                                 change.consume()
-                                onDrawerDragDelta(-dragAmount)
+                                if (state.preferences.swipeUpGesture == GestureAction.OPEN_DRAWER) {
+                                    onDrawerDragDelta(-dragAmount)
+                                }
                             }
                         }
                     },
                     onDragEnd = {
                         if (totalDy < -70f) {
-                            onDrawerDragEnd(-totalDy)
+                            if (state.preferences.swipeUpGesture == GestureAction.OPEN_DRAWER) {
+                                onDrawerDragEnd(-totalDy)
+                            } else {
+                                onExecuteGesture(state.preferences.swipeUpGesture)
+                            }
                         } else if (totalDy > 90f) {
-                            onExecuteGesture(state.preferences.swipeDownGesture)
-                        } else {
+                            if (state.preferences.swipeDownForNotifications) {
+                                onExecuteGesture(GestureAction.OPEN_NOTIFICATIONS)
+                            } else {
+                                onOpenDrawer()
+                            }
+                        } else if (state.preferences.swipeUpGesture == GestureAction.OPEN_DRAWER) {
                             onDrawerDragEnd(0f)
                         }
                     },
-                    onDragCancel = { onDrawerDragEnd(0f) }
+                    onDragCancel = {
+                        if (state.preferences.swipeUpGesture == GestureAction.OPEN_DRAWER) {
+                            onDrawerDragEnd(0f)
+                        }
+                    }
                 )
             }
     ) {
-        // Adaptive directional top & bottom scrims over live wallpaper
+        // Subtle directional top & bottom scrims over live wallpaper
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(220.dp)
+                .height(200.dp)
                 .background(Brush.verticalGradient(listOf(colors.topScrimColor, Color.Transparent)))
         )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(210.dp)
+                .height(200.dp)
                 .align(Alignment.BottomCenter)
                 .background(Brush.verticalGradient(listOf(Color.Transparent, colors.bottomScrimColor)))
         )
@@ -235,6 +360,172 @@ fun HomeWorkspace(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
+            // Multi-select contextual action bar
+            AnimatedVisibility(
+                visible = state.selectedItemIds.isNotEmpty(),
+                enter = fadeIn(LumenMotion.snappy(speed, reducedMotion)),
+                exit = fadeOut(LumenMotion.snappy(speed, reducedMotion))
+            ) {
+                GlassCard(
+                    shape = LumenShapes.Dock,
+                    dense = true,
+                    elevationLevel = LumenElevation.Dock,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "${state.selectedItemIds.size} selected",
+                            color = colors.onSurface,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (state.selectedItemIds.size >= 2) {
+                                EditToolAction("Create folder", onGroupSelectedIntoFolder, highlighted = true)
+                            }
+                            EditToolAction("Remove", onRemoveSelectedItems)
+                            EditToolAction("Cancel", onClearSelection)
+                        }
+                    }
+                }
+            }
+
+            // One UI Edit Mode Page Cards preview & reorder/delete/+ strip
+            AnimatedVisibility(
+                visible = state.isEditMode && draggedItem == null,
+                enter = fadeIn(LumenMotion.snappy(speed, reducedMotion)),
+                exit = fadeOut(LumenMotion.snappy(speed, reducedMotion))
+            ) {
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp, bottom = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    items((0 until state.pageCount).toList()) { pageIdx ->
+                        val active = (pagerState.currentPage - 1) == pageIdx
+                        val count = state.homeItems.count { !it.inDock && it.pageIndex == pageIdx }
+                        Box(
+                            modifier = Modifier
+                                .width(104.dp)
+                                .height(62.dp)
+                                .clip(LumenShapes.Control)
+                                .background(
+                                    if (active) colors.glassSurfaceDense else colors.glassSurface
+                                )
+                                .border(
+                                    width = if (active) 2.dp else 1.dp,
+                                    color = if (active) colors.accent else Color.White.copy(alpha = 0.25f),
+                                    shape = LumenShapes.Control
+                                )
+                                .clickable {
+                                    scope.launch { pagerState.animateScrollToPage(pageIdx + 1) }
+                                }
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Page ${pageIdx + 1}",
+                                        color = colors.onSurface,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    if (state.pageCount > 1) {
+                                        Text(
+                                            text = "×",
+                                            color = colors.danger,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .clickable { onDeleteHomePage(pageIdx) }
+                                                .padding(horizontal = 4.dp)
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "$count items",
+                                        color = colors.onSurfaceMuted,
+                                        fontSize = 10.sp
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        if (pageIdx > 0) {
+                                            Text(
+                                                text = "‹",
+                                                color = colors.accent,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .clickable {
+                                                        onReorderHomePage(pageIdx, pageIdx - 1)
+                                                        scope.launch { pagerState.animateScrollToPage(pageIdx) }
+                                                    }
+                                                    .padding(horizontal = 4.dp)
+                                            )
+                                        }
+                                        if (pageIdx < state.pageCount - 1) {
+                                            Text(
+                                                text = "›",
+                                                color = colors.accent,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .clickable {
+                                                        onReorderHomePage(pageIdx, pageIdx + 1)
+                                                        scope.launch { pagerState.animateScrollToPage(pageIdx + 2) }
+                                                    }
+                                                    .padding(horizontal = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 64.dp, height = 62.dp)
+                                .clip(LumenShapes.Control)
+                                .background(colors.glassSurface)
+                                .border(1.dp, Color.White.copy(alpha = 0.25f), LumenShapes.Control)
+                                .clickable {
+                                    val newIdx = onAddHomePage()
+                                    scope.launch { pagerState.animateScrollToPage(newIdx + 1) }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("+", color = colors.accent, fontSize = 22.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+            }
+
             // Top Drop Targets (Remove / Uninstall) when dragging
             AnimatedVisibility(
                 visible = draggedItem != null,
@@ -268,7 +559,76 @@ fun HomeWorkspace(
                 }
             }
 
-            // Main Pager: Page 0 = Smart Feed, Pages 1..N = Home Grid Pages
+            // Optional Top Google / Finder Search Bar on Home Page 1
+            AnimatedVisibility(
+                visible = !state.isEditMode &&
+                    state.selectedItemIds.isEmpty() &&
+                    draggedItem == null &&
+                    pagerState.currentPage == 1 &&
+                    state.preferences.topSearchBarMode != TopSearchBarMode.NONE
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (state.preferences.topSearchBarMode == TopSearchBarMode.GOOGLE ||
+                        state.preferences.topSearchBarMode == TopSearchBarMode.BOTH
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .shadow(2.dp, CircleShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.08f))
+                                .clip(CircleShape)
+                                .background(colors.glassSurface)
+                                .clickable {
+                                    HapticController.perform(view, LumenHaptic.TAP)
+                                    onLaunchGoogleSearch()
+                                }
+                                .padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                LumenVectors.Search(tint = colors.accent, size = 16.dp)
+                                Text("Google", color = colors.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    }
+                    if (state.preferences.topSearchBarMode == TopSearchBarMode.FINDER ||
+                        state.preferences.topSearchBarMode == TopSearchBarMode.BOTH
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .shadow(2.dp, CircleShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.08f))
+                                .clip(CircleShape)
+                                .background(colors.glassSurface)
+                                .clickable {
+                                    HapticController.perform(view, LumenHaptic.TAP)
+                                    onExecuteGesture(GestureAction.OPEN_SEARCH)
+                                }
+                                .padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                LumenVectors.Search(tint = colors.onSurfaceMuted, size = 16.dp)
+                                Text("Finder", color = colors.onSurfaceMuted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Main Pager: Page 0 = Now Brief Feed, Pages 1..N = Home Grid Pages
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier
@@ -313,6 +673,15 @@ fun HomeWorkspace(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .then(
+                                if (state.isEditMode) {
+                                    Modifier
+                                        .clip(LumenShapes.Card)
+                                        .border(1.dp, Color.White.copy(alpha = 0.24f), LumenShapes.Card)
+                                        .background(Color.White.copy(alpha = 0.06f))
+                                        .padding(4.dp)
+                                } else Modifier
+                            )
                             .graphicsLayer {
                                 scaleX = pageScale
                                 scaleY = pageScale
@@ -335,6 +704,55 @@ fun HomeWorkspace(
                             )
                         }
 
+                        // Drop target / Folder merge preview halo while dragging
+                        val hoverCell = activeHoverGridCell
+                        val activeDragged = draggedItem
+                        if (hoverCell != null && activeDragged != null && pagerState.currentPage - 1 == homePageIndex) {
+                            val (hx, hy) = hoverCell
+                            val occupiedTarget = pageItems.find {
+                                it.id != activeDragged.id &&
+                                    hx >= it.cellX && hx < it.cellX + it.spanX &&
+                                    hy >= it.cellY && hy < it.cellY + it.spanY
+                            }
+                            val isFolderMergePreview = activeDragged !is HomeItem.Widget &&
+                                (occupiedTarget is HomeItem.App || occupiedTarget is HomeItem.Folder)
+
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = cellW * hx, y = cellH * hy)
+                                    .size(
+                                        width = cellW * (if (isFolderMergePreview) 1 else activeDragged.spanX.coerceAtMost(cols - hx)),
+                                        height = cellH * (if (isFolderMergePreview) 1 else activeDragged.spanY.coerceAtMost(rows - hy))
+                                    )
+                                    .padding(4.dp)
+                                    .clip(LumenShapes.Card)
+                                    .background(
+                                        if (isFolderMergePreview) colors.accent.copy(alpha = 0.22f)
+                                        else colors.accent.copy(alpha = 0.12f)
+                                    )
+                                    .border(
+                                        width = if (isFolderMergePreview) 2.dp else 1.25.dp,
+                                        color = colors.accent.copy(alpha = if (isFolderMergePreview) 0.9f else 0.58f),
+                                        shape = LumenShapes.Card
+                                    ),
+                                contentAlignment = Alignment.TopEnd
+                            ) {
+                                if (isFolderMergePreview) {
+                                    Text(
+                                        text = if (occupiedTarget is HomeItem.Folder) "+ Folder" else "New Folder",
+                                        color = colors.onAccent,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .padding(4.dp)
+                                            .clip(CircleShape)
+                                            .background(colors.accent)
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+
                         // Grid items with animated spring reflow
                         pageItems.forEach { item ->
                             val targetX by animateDpAsState(
@@ -349,6 +767,7 @@ fun HomeWorkspace(
                             )
 
                             val isBeingDragged = draggedItem?.id == item.id
+                            val isSelected = item.id in state.selectedItemIds
                             var itemBounds by remember { mutableStateOf<Rect?>(null) }
 
                             Box(
@@ -360,45 +779,47 @@ fun HomeWorkspace(
                                         val b = coords.boundsInWindow()
                                         itemBounds = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
                                     }
-                                    .pointerInput(item.id, cols, rows, cellWPx, cellHPx) {
-                                        detectDragGesturesAfterLongPress(
-                                            onDragStart = { localOffset ->
-                                                HapticController.perform(view, LumenHaptic.PICKUP)
-                                                draggedItem = item
-                                                val b = itemBounds
-                                                if (b != null) {
-                                                    dragPointerWindow = Offset(b.left + localOffset.x, b.top + localOffset.y)
-                                                }
-                                            },
-                                            onDrag = { change, dragAmount ->
-                                                change.consume()
-                                                dragPointerWindow += dragAmount
-                                            },
-                                            onDragEnd = {
-                                                val active = draggedItem
-                                                draggedItem = null
-                                                if (active != null) {
-                                                    handleDrop(
-                                                        item = active,
-                                                        pointer = dragPointerWindow,
-                                                        currentHomePage = pagerState.currentPage - 1,
-                                                        cols = cols,
-                                                        rows = rows,
-                                                        dockCount = state.preferences.dockCount,
-                                                        gridBounds = gridBoundsPx,
-                                                        dockBounds = dockBoundsPx,
-                                                        removeBounds = removeZoneBounds,
-                                                        uninstallBounds = uninstallZoneBounds,
-                                                        appsByKey = appsByKey,
-                                                        onDropOnGrid = onDropOnGrid,
-                                                        onDropInDock = onDropInDock,
-                                                        onRemoveHomeItem = onRemoveHomeItem,
-                                                        onUninstallApp = onUninstallApp
-                                                    )
-                                                }
-                                            },
-                                            onDragCancel = { draggedItem = null }
-                                        )
+                                    .pointerInput(item.id, cols, rows, cellWPx, cellHPx, state.preferences.lockHomeLayout) {
+                                        if (!state.preferences.lockHomeLayout) {
+                                            detectDragGesturesAfterLongPress(
+                                                onDragStart = { localOffset ->
+                                                    HapticController.perform(view, LumenHaptic.PICKUP)
+                                                    draggedItem = item
+                                                    val b = itemBounds
+                                                    if (b != null) {
+                                                        dragPointerWindow = Offset(b.left + localOffset.x, b.top + localOffset.y)
+                                                    }
+                                                },
+                                                onDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    dragPointerWindow += dragAmount
+                                                },
+                                                onDragEnd = {
+                                                    val active = draggedItem
+                                                    draggedItem = null
+                                                    if (active != null) {
+                                                        handleDrop(
+                                                            item = active,
+                                                            pointer = dragPointerWindow,
+                                                            currentHomePage = pagerState.currentPage - 1,
+                                                            cols = cols,
+                                                            rows = rows,
+                                                            dockCount = state.preferences.dockCount,
+                                                            gridBounds = gridBoundsPx,
+                                                            dockBounds = dockBoundsPx,
+                                                            removeBounds = removeZoneBounds,
+                                                            uninstallBounds = uninstallZoneBounds,
+                                                            appsByKey = appsByKey,
+                                                            onDropOnGrid = onDropOnGrid,
+                                                            onDropInDock = onDropInDock,
+                                                            onRemoveHomeItem = onRemoveHomeItem,
+                                                            onUninstallApp = onUninstallApp
+                                                        )
+                                                    }
+                                                },
+                                                onDragCancel = { draggedItem = null }
+                                            )
+                                        }
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -411,7 +832,12 @@ fun HomeWorkspace(
                                     cellWPx = cellWPx,
                                     cellHPx = cellHPx,
                                     onHomeSurface = true,
+                                    isSelected = isSelected,
                                     onClick = {
+                                        if (state.selectedItemIds.isNotEmpty()) {
+                                            onToggleSelectItem(item.id)
+                                            return@HomeItemView
+                                        }
                                         when (item) {
                                             is HomeItem.App -> {
                                                 val app = appsByKey[item.componentKey]
@@ -464,14 +890,14 @@ fun HomeWorkspace(
                             .clip(CircleShape)
                             .background(
                                 if (active) colors.accent
-                                else colors.homeTextColor.copy(alpha = 0.36f)
+                                else colors.homeTextColor.copy(alpha = 0.34f)
                             )
                             .clickable { scope.launch { pagerState.animateScrollToPage(idx) } }
                     )
                 }
             }
 
-            // Edit Mode floating bottom toolbar OR Persistent Frosted Dock
+            // Edit Mode floating bottom toolbar OR One UI Frosted Translucent Rounded Dock Bar (no hard border)
             if (state.isEditMode) {
                 GlassCard(
                     shape = LumenShapes.Dock,
@@ -484,12 +910,12 @@ fun HomeWorkspace(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        EditToolAction("Widgets", onOpenWidgetPicker)
                         EditToolAction("Wallpaper", onOpenWallpaperPicker)
+                        EditToolAction("Widgets", onOpenWidgetPicker)
                         EditToolAction("Settings", onOpenSettings)
                         EditToolAction("Done", { onToggleEditMode(false) }, highlighted = true)
                     }
@@ -498,71 +924,100 @@ fun HomeWorkspace(
                 val dockItems = remember(state.homeItems) {
                     state.homeItems.filter { it.inDock }.associateBy { it.dockIndex }
                 }
-                GlassCard(
-                    shape = LumenShapes.Dock,
-                    elevationLevel = LumenElevation.Dock,
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp)
-                        .height(80.dp)
+                        .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp)
+                        .shadow(
+                            elevation = 6.dp,
+                            shape = LumenShapes.Dock,
+                            clip = false,
+                            ambientColor = Color.Black.copy(alpha = 0.10f),
+                            spotColor = Color.Black.copy(alpha = 0.08f)
+                        )
+                        .clip(LumenShapes.Dock)
+                        .drawBehind {
+                            if (blurImage != null && !colors.isAmoled) {
+                                drawImage(
+                                    image = blurImage,
+                                    srcOffset = IntOffset.Zero,
+                                    srcSize = IntSize(blurImage.width, blurImage.height),
+                                    dstOffset = IntOffset.Zero,
+                                    dstSize = IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1)),
+                                    alpha = 0.65f
+                                )
+                            }
+                            drawRect(colors.glassSurface)
+                        }
                         .onGloballyPositioned { dockBoundsPx = it.boundsInWindow() }
                 ) {
                     Row(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .fillMaxWidth()
+                            .height(68.dp)
                             .padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
                         for (slot in 0 until state.preferences.dockCount) {
                             val item = dockItems[slot]
+                            val isSlotHovered = activeHoverDockSlot == slot
                             if (item != null) {
                                 var slotBounds by remember { mutableStateOf<Rect?>(null) }
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
+                                        .then(
+                                            if (isSlotHovered) {
+                                                Modifier
+                                                    .clip(LumenShapes.Control)
+                                                    .background(colors.accent.copy(alpha = 0.18f))
+                                            } else Modifier
+                                        )
                                         .onGloballyPositioned { coords ->
                                             val b = coords.boundsInWindow()
                                             slotBounds = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
                                         }
-                                        .pointerInput(item.id) {
-                                            detectDragGesturesAfterLongPress(
-                                                onDragStart = { localOffset ->
-                                                    HapticController.perform(view, LumenHaptic.PICKUP)
-                                                    draggedItem = item
-                                                    slotBounds?.let { b ->
-                                                        dragPointerWindow = Offset(b.left + localOffset.x, b.top + localOffset.y)
-                                                    }
-                                                },
-                                                onDrag = { change, dragAmount ->
-                                                    change.consume()
-                                                    dragPointerWindow += dragAmount
-                                                },
-                                                onDragEnd = {
-                                                    val active = draggedItem
-                                                    draggedItem = null
-                                                    if (active != null) {
-                                                        handleDrop(
-                                                            item = active,
-                                                            pointer = dragPointerWindow,
-                                                            currentHomePage = (pagerState.currentPage - 1).coerceAtLeast(0),
-                                                            cols = state.preferences.gridColumns,
-                                                            rows = state.preferences.gridRows,
-                                                            dockCount = state.preferences.dockCount,
-                                                            gridBounds = gridBoundsPx,
-                                                            dockBounds = dockBoundsPx,
-                                                            removeBounds = removeZoneBounds,
-                                                            uninstallBounds = uninstallZoneBounds,
-                                                            appsByKey = appsByKey,
-                                                            onDropOnGrid = onDropOnGrid,
-                                                            onDropInDock = onDropInDock,
-                                                            onRemoveHomeItem = onRemoveHomeItem,
-                                                            onUninstallApp = onUninstallApp
-                                                        )
-                                                    }
-                                                },
-                                                onDragCancel = { draggedItem = null }
-                                            )
+                                        .pointerInput(item.id, state.preferences.lockHomeLayout) {
+                                            if (!state.preferences.lockHomeLayout) {
+                                                detectDragGesturesAfterLongPress(
+                                                    onDragStart = { localOffset ->
+                                                        HapticController.perform(view, LumenHaptic.PICKUP)
+                                                        draggedItem = item
+                                                        slotBounds?.let { b ->
+                                                            dragPointerWindow = Offset(b.left + localOffset.x, b.top + localOffset.y)
+                                                        }
+                                                    },
+                                                    onDrag = { change, dragAmount ->
+                                                        change.consume()
+                                                        dragPointerWindow += dragAmount
+                                                    },
+                                                    onDragEnd = {
+                                                        val active = draggedItem
+                                                        draggedItem = null
+                                                        if (active != null) {
+                                                            handleDrop(
+                                                                item = active,
+                                                                pointer = dragPointerWindow,
+                                                                currentHomePage = (pagerState.currentPage - 1).coerceAtLeast(0),
+                                                                cols = state.preferences.gridColumns,
+                                                                rows = state.preferences.gridRows,
+                                                                dockCount = state.preferences.dockCount,
+                                                                gridBounds = gridBoundsPx,
+                                                                dockBounds = dockBoundsPx,
+                                                                removeBounds = removeZoneBounds,
+                                                                uninstallBounds = uninstallZoneBounds,
+                                                                appsByKey = appsByKey,
+                                                                onDropOnGrid = onDropOnGrid,
+                                                                onDropInDock = onDropInDock,
+                                                                onRemoveHomeItem = onRemoveHomeItem,
+                                                                onUninstallApp = onUninstallApp
+                                                            )
+                                                        }
+                                                    },
+                                                    onDragCancel = { draggedItem = null }
+                                                )
+                                            }
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -576,7 +1031,12 @@ fun HomeWorkspace(
                                         cellHPx = 120f,
                                         onHomeSurface = false,
                                         forceHideLabel = true,
+                                        isSelected = item.id in state.selectedItemIds,
                                         onClick = {
+                                            if (state.selectedItemIds.isNotEmpty()) {
+                                                onToggleSelectItem(item.id)
+                                                return@HomeItemView
+                                            }
                                             when (item) {
                                                 is HomeItem.App -> appsByKey[item.componentKey]?.let { onLaunchApp(it, view, slotBounds) }
                                                 is HomeItem.Folder -> onOpenFolder(item.id)
@@ -595,28 +1055,36 @@ fun HomeWorkspace(
                                     )
                                 }
                             } else {
-                                Spacer(Modifier.weight(1f))
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(52.dp)
+                                        .then(
+                                            if (isSlotHovered) {
+                                                Modifier
+                                                    .padding(4.dp)
+                                                    .clip(LumenShapes.Control)
+                                                    .background(colors.accent.copy(alpha = 0.16f))
+                                            } else Modifier
+                                        )
+                                )
                             }
                         }
 
-                        // Drawer trigger button in dock styled as a luminous ring
-                        Box(
-                            modifier = Modifier
-                                .size(46.dp)
-                                .clip(CircleShape)
-                                .background(colors.onSurface.copy(alpha = 0.06f))
-                                .border(0.75.dp, colors.hairlineStroke, CircleShape)
-                                .clickable {
-                                    HapticController.perform(view, LumenHaptic.TAP)
-                                    onOpenDrawer()
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            LumenVectors.DrawerRing(
-                                tint = colors.onSurface,
-                                accentTint = colors.accent,
-                                size = 22.dp
-                            )
+                        if (state.preferences.showAppsButton) {
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(colors.accentSoft)
+                                    .clickable {
+                                        HapticController.perform(view, LumenHaptic.TAP)
+                                        onOpenDrawer()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                LumenVectors.GridApps(tint = colors.accent, size = 19.dp)
+                            }
                         }
                     }
                 }
@@ -626,17 +1094,19 @@ fun HomeWorkspace(
         // Lifted floating drag overlay
         val activeDrag = draggedItem
         if (activeDrag != null) {
+            val dragOffsetX = with(density) { 36.dp.toPx() }
+            val dragOffsetY = with(density) { 44.dp.toPx() }
             Box(
                 modifier = Modifier
                     .offset {
                         IntOffset(
-                            (dragPointerWindow.x - 100f).roundToInt(),
-                            (dragPointerWindow.y - 130f).roundToInt()
+                            (dragPointerWindow.x - dragOffsetX).roundToInt(),
+                            (dragPointerWindow.y - dragOffsetY).roundToInt()
                         )
                     }
                     .graphicsLayer {
-                        scaleX = 1.12f
-                        scaleY = 1.12f
+                        scaleX = 1.10f
+                        scaleY = 1.10f
                     }
             ) {
                 HomeItemView(
@@ -670,6 +1140,7 @@ private fun HomeItemView(
     cellHPx: Float,
     onHomeSurface: Boolean,
     forceHideLabel: Boolean = false,
+    isSelected: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onResizeWidget: (Int, Int) -> Unit,
@@ -698,6 +1169,8 @@ private fun HomeItemView(
                 isDragged = false,
                 onHomeSurface = onHomeSurface,
                 themedMonochrome = state.preferences.themedMonochromeIcons,
+                showIconFrames = state.preferences.showIconFrames,
+                isSelected = isSelected,
                 modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
             )
         }
@@ -705,6 +1178,7 @@ private fun HomeItemView(
             FolderPreviewTile(
                 title = item.title,
                 children = item.children,
+                folderTint = item.folderTint,
                 iconLoader = iconLoader,
                 iconShape = state.preferences.iconShape,
                 iconScale = state.preferences.iconScale,
@@ -713,6 +1187,8 @@ private fun HomeItemView(
                 isEditMode = state.isEditMode,
                 onHomeSurface = onHomeSurface,
                 themedMonochrome = state.preferences.themedMonochromeIcons,
+                showIconFrames = state.preferences.showIconFrames,
+                isSelected = isSelected,
                 modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
             )
         }
@@ -737,6 +1213,8 @@ private fun HomeItemView(
                 isDragged = false,
                 onHomeSurface = onHomeSurface,
                 themedMonochrome = state.preferences.themedMonochromeIcons,
+                showIconFrames = state.preferences.showIconFrames,
+                isSelected = isSelected,
                 modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
             )
         }

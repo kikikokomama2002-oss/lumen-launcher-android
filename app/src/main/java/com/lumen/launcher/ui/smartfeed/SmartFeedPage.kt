@@ -5,6 +5,7 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,9 +36,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -128,7 +133,7 @@ fun SmartFeedPage(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = if (isEditMode) "Drag cards to reorder" else "Smart Feed · Personal Brief",
+                        text = if (isEditMode) "Drag cards to reorder" else "Now Brief · Daily overview",
                         color = colors.homeTextColor.copy(alpha = 0.74f),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium
@@ -164,19 +169,26 @@ fun SmartFeedPage(
                 label = "feedCardScale"
             )
 
-            GlassCard(
-                shape = LumenShapes.Card,
-                elevationLevel = if (isDragging) LumenElevation.Sheet else LumenElevation.Card,
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .animateItemPlacement(
-                        animationSpec = LumenMotion.fluid(speed, reducedMotion)
+                    .animateItem(
+                        placementSpec = LumenMotion.fluid(speed, reducedMotion)
                     )
                     .graphicsLayer {
                         scaleX = cardScale
                         scaleY = cardScale
                         if (isDragging) translationY = dragAccumulatedY * 0.22f
                     }
+                    .shadow(
+                        elevation = if (isDragging) 12.dp else 4.dp,
+                        shape = LumenShapes.Card,
+                        clip = false,
+                        ambientColor = Color.Black.copy(alpha = 0.08f),
+                        spotColor = Color.Black.copy(alpha = 0.06f)
+                    )
+                    .clip(LumenShapes.Card)
+                    .background(if (colors.isDark) colors.surfaceElevated else Color.White)
                     .pointerInput(card.type, orderedCards.size) {
                         detectDragGesturesAfterLongPress(
                             onDragStart = {
@@ -209,7 +221,7 @@ fun SmartFeedPage(
                         )
                     }
             ) {
-                Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(18.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -343,11 +355,21 @@ fun SmartFeedPage(
                                                 .border(0.75.dp, colors.hairlineStroke, LumenShapes.Control),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            LumenVectors.PlayPause(
-                                                isPlaying = activeMedia?.isPlaying == true,
-                                                tint = colors.onAccent,
-                                                size = 20.dp
-                                            )
+                                            val artBitmap = activeMedia?.albumArt
+                                            if (artBitmap != null && !artBitmap.isRecycled) {
+                                                Image(
+                                                    bitmap = artBitmap.asImageBitmap(),
+                                                    contentDescription = activeMedia.title,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            } else {
+                                                LumenVectors.PlayPause(
+                                                    isPlaying = activeMedia?.isPlaying == true,
+                                                    tint = colors.onAccent,
+                                                    size = 20.dp
+                                                )
+                                            }
                                         }
 
                                         Column(modifier = Modifier.weight(1f)) {
@@ -397,7 +419,7 @@ fun SmartFeedPage(
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
+                                            verticalAlignment = Alignment.Baseline
                                         ) {
                                             Text(
                                                 text = "${telemetry.batteryPercent}%",

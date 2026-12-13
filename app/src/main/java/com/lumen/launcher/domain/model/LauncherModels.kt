@@ -1,5 +1,6 @@
 package com.lumen.launcher.domain.model
 
+import android.graphics.Bitmap
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -14,8 +15,8 @@ enum class IconShape(val label: String) {
 @Serializable
 enum class ThemeMode(val label: String) {
     AUTO("System Auto"),
-    LIGHT("Luminous Light"),
-    DARK("Frosted Dark"),
+    LIGHT("Light Hero"),
+    DARK("Charcoal Dark"),
     AMOLED("AMOLED Black")
 }
 
@@ -32,14 +33,43 @@ enum class DrawerStyle(val label: String) {
 }
 
 @Serializable
+enum class DrawerLayoutMode(val label: String) {
+    VERTICAL("Vertical"),
+    HORIZONTAL_PAGES("Pages")
+}
+
+@Serializable
+enum class DrawerSortMode(val label: String) {
+    ALPHABETICAL("A–Z"),
+    MOST_USED("Most Used")
+}
+
+@Serializable
+enum class TopSearchBarMode(val label: String) {
+    GOOGLE("Google Search"),
+    FINDER("Finder"),
+    BOTH("Both"),
+    NONE("None")
+}
+
+@Serializable
+enum class FolderTint(val label: String, val swatchArgb: Long) {
+    WHITE("White", 0xFFFFFFFFL),
+    MINT("Mint", 0xFFD9F3EAL),
+    BLUE("Blue", 0xFFDCEAFEL),
+    PEACH("Peach", 0xFFFDE5D8L),
+    LAVENDER("Lavender", 0xFFEBE4FAL)
+}
+
+@Serializable
 enum class GestureAction(val label: String) {
     NONE("Do Nothing"),
-    OPEN_DRAWER("Open App Drawer"),
-    OPEN_NOTIFICATIONS("Notification Shade"),
-    OPEN_SEARCH("Universal Search"),
+    OPEN_DRAWER("Open Apps Screen"),
+    OPEN_NOTIFICATIONS("Notification Panel"),
+    OPEN_SEARCH("Finder Search"),
     LOCK_SCREEN("Lock Screen"),
-    EDIT_MODE("Edit Home & Widgets"),
-    OPEN_SETTINGS("Lumen Settings")
+    EDIT_MODE("Edit Home Screen"),
+    OPEN_SETTINGS("Home Screen Settings")
 }
 
 enum class AppCategory(val label: String) {
@@ -127,7 +157,8 @@ sealed interface HomeItem {
         override val inDock: Boolean = false,
         override val dockIndex: Int = -1,
         val title: String,
-        val children: List<FolderChildItem>
+        val children: List<FolderChildItem>,
+        val folderTint: FolderTint = FolderTint.WHITE
     ) : HomeItem {
         override val spanX: Int = 1
         override val spanY: Int = 1
@@ -194,24 +225,35 @@ data class ActiveMediaState(
     val title: String,
     val artist: String,
     val packageName: String,
-    val isPlaying: Boolean
+    val isPlaying: Boolean,
+    val albumArt: Bitmap? = null
 )
 
 @Serializable
 data class LauncherPreferences(
     val gridColumns: Int = 5,
-    val gridRows: Int = 6,
+    val gridRows: Int = 5,
     val dockCount: Int = 5,
     val iconScale: Float = 1.0f,
     val iconShape: IconShape = IconShape.SQUIRCLE,
+    val showIconFrames: Boolean = false,
     val themedMonochromeIcons: Boolean = false,
     val iconPackPackage: String? = null,
     val showHomeLabels: Boolean = true,
     val showDrawerLabels: Boolean = true,
     val drawerStyle: DrawerStyle = DrawerStyle.VERTICAL_GRID,
-    val themeMode: ThemeMode = ThemeMode.AUTO,
+    val drawerLayoutMode: DrawerLayoutMode = DrawerLayoutMode.VERTICAL,
+    val drawerGridColumns: Int = 4,
+    val drawerGridRows: Int = 5,
+    val drawerSortMode: DrawerSortMode = DrawerSortMode.ALPHABETICAL,
+    val showAppsButton: Boolean = true,
+    val topSearchBarMode: TopSearchBarMode = TopSearchBarMode.FINDER,
+    val autoAddNewAppsToHome: Boolean = true,
+    val lockHomeLayout: Boolean = false,
+    val swipeDownForNotifications: Boolean = false,
+    val themeMode: ThemeMode = ThemeMode.LIGHT,
     val accentSource: AccentSource = AccentSource.WALLPAPER,
-    val customAccentArgb: Int = 0xFF4B6D9B.toInt(),
+    val customAccentArgb: Int = 0xFF1E6EE8.toInt(),
     val blurStrength: Float = 0.78f,
     val animationSpeed: Float = 1.0f,
     val hapticsEnabled: Boolean = true,
@@ -219,7 +261,7 @@ data class LauncherPreferences(
     val showNotificationBadges: Boolean = true,
     val showBadgeCounts: Boolean = true,
     val swipeUpGesture: GestureAction = GestureAction.OPEN_DRAWER,
-    val swipeDownGesture: GestureAction = GestureAction.OPEN_NOTIFICATIONS,
+    val swipeDownGesture: GestureAction = GestureAction.OPEN_DRAWER,
     val doubleTapGesture: GestureAction = GestureAction.LOCK_SCREEN,
     val pinchGesture: GestureAction = GestureAction.EDIT_MODE,
     val twoFingerSwipeUpGesture: GestureAction = GestureAction.OPEN_SEARCH,

@@ -37,6 +37,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lumen.launcher.LumenApplication
 import com.lumen.launcher.domain.model.AppEntry
+import com.lumen.launcher.domain.model.DrawerSortMode
 import com.lumen.launcher.settings.SettingsScreen
 import com.lumen.launcher.system.DefaultLauncherHelper
 import com.lumen.launcher.system.LumenAccessibilityService
@@ -45,23 +46,50 @@ import com.lumen.launcher.ui.drawer.AppDrawerSheet
 import com.lumen.launcher.ui.folder.FolderOverlay
 import com.lumen.launcher.ui.home.HomeWorkspace
 import com.lumen.launcher.ui.onboarding.OnboardingFlow
+import com.lumen.launcher.ui.search.UniversalSearchOverlay
 import com.lumen.launcher.ui.shortcuts.ShortcutPopupOverlay
 import com.lumen.launcher.ui.theme.LumenMotion
 import com.lumen.launcher.ui.theme.LumenTheme
+import com.lumen.launcher.ui.wallpaper.WallpaperPickerSheet
 import com.lumen.launcher.widgets.AppWidgetPickerSheet
 import com.lumen.launcher.widgets.WidgetProviderDescriptor
 import kotlinx.coroutines.launch
 
 class LauncherActivity : FragmentActivity() {
 
+    companion object {
+        private const val REQUEST_CONFIGURE_WIDGET = 1001
+    }
+
     private lateinit var viewModel: LauncherViewModel
     private var showSettings by mutableStateOf(false)
+    private var showWallpaperPicker by mutableStateOf(false)
+    private var isDefaultLauncherState by mutableStateOf(false)
+    private var hasNotificationListenerState by mutableStateOf(false)
+    private var hasAccessibilityEnabledState by mutableStateOf(false)
+    private var hasCalendarPermissionState by mutableStateOf(false)
+    private var currentHomePageIndex: Int = 0
+    private var pendingCustomIconApp: AppEntry? = null
     private var pendingWidgetId: Int = AppWidgetManager.INVALID_APPWIDGET_ID
     private var pendingWidgetDescriptor: WidgetProviderDescriptor? = null
 
     private val calendarPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            hasCalendarPermissionState = granted
             if (granted) viewModel.refreshSmartFeed()
+        }
+
+    private val customIconPickerLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            val targetApp = pendingCustomIconApp
+            pendingCustomIconApp = null
+            if (uri != null && targetApp != null) {
+                runCatching {
+                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                viewModel.setCustomAppIcon(targetApp, uri.toString())
+                Toast.makeText(this, "Updated icon for ${targetApp.displayLabel}", Toast.LENGTH_SHORT).show()
+            }
         }
 
     private val widgetBindLauncher =
@@ -118,11 +146,17 @@ class LauncherActivity : FragmentActivity() {
             }
         )[LauncherViewModel::class.java]
 
+        refreshSystemPermissionStates()
+
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
             val scope = rememberCoroutineScope()
             val pagerState = rememberPagerState(initialPage = 1, pageCount = { state.pageCount + 1 })
             val drawerProgress = remember { Animatable(0f) }
+
+            LaunchedEffect(pagerState.currentPage) {
+                currentHomePageIndex = (pagerState.currentPage - 1).coerceAtLeast(0)
+            }
 
             val appsByKey = remember(state.apps) { state.apps.associateBy { it.componentKey } }
             val openFolder = remember(state.openFolderId, state.homeItems) {
@@ -136,6 +170,7 @@ class LauncherActivity : FragmentActivity() {
                     when (event) {
                         LauncherUiEvent.HomePressed -> {
                             showSettings = false
+                            showWallpaperPicker = false
                             scope.launch { drawerProgress.animateTo(0f, LumenMotion.fluid(state.preferences.animationSpeed, state.reducedMotion)) }
                             scope.launch { pagerState.animateScrollToPage(1) }
                         }
@@ -143,18 +178,25 @@ class LauncherActivity : FragmentActivity() {
                         is LauncherUiEvent.OpenApp -> Unit
                         is LauncherUiEvent.ShowMessage -> Toast.makeText(this@LauncherActivity, event.message, Toast.LENGTH_SHORT).show()
                         is LauncherUiEvent.RequestBiometricForApp -> authenticateAndLaunch(event.app, event.bounds)
-                        LauncherUiEvent.OpenWallpaperPicker -> {
-                            runCatching {
-                                startActivity(Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), "Choose Wallpaper"))
-                            }
-                        }
+                        LauncherUiEvent.OpenWallpaperPicker -> showWallpaperPicker = true
                     }
                 }
             }
 
-            BackHandler(enabled = showSettings || drawerProgress.value > 0.1f || state.openFolderId != null || state.shortcutPopupApp != null || state.isEditMode) {
+            BackHandler(
+                enabled = showSettings ||
+                    showWallpaperPicker ||
+                    state.showSearchOverlay ||
+                    state.showWidgetPicker ||
+                    drawerProgress.value > 0.1f ||
+                    state.openFolderId != null ||
+                    state.shortcutPopupApp != null ||
+                    state.isEditMode
+            ) {
                 when {
+                    showWallpaperPicker -> showWallpaperPicker = false
                     showSettings -> showSettings = false
+                    state.showSearchOverlay -> viewModel.setShowSearchOverlay(false)
                     state.shortcutPopupApp != null -> viewModel.dismissShortcutPopup()
                     state.openFolderId != null -> viewModel.openFolder(null)
                     state.showWidgetPicker -> viewModel.setShowWidgetPicker(false)
@@ -178,7 +220,7 @@ class LauncherActivity : FragmentActivity() {
                         pagerState = pagerState,
                         widgetHost = container.appWidgetHost,
                         iconLoader = container.iconLoaderPipeline,
-                        hasCalendarPermission = container.smartFeedRepository.hasCalendarPermission(),
+                        hasCalendarPermission = hasCalendarPermissionState,
                         onRequestCalendarPermission = { calendarPermissionLauncher.launch(Manifest.permission.READ_CALENDAR) },
                         onLaunchApp = { app, view, bounds -> viewModel.launchApp(app, view, bounds) },
                         onLaunchShortcut = { pkg, id, user, v, b -> viewModel.launchShortcut(pkg, id, user, v, b) },
@@ -190,12 +232,20 @@ class LauncherActivity : FragmentActivity() {
                         onUninstallApp = { container.launcherAppsMonitor.uninstallPackage(it.packageName, it.userSerial) },
                         onResizeWidget = { id, sx, sy -> viewModel.resizeWidget(id, sx, sy) },
                         onToggleEditMode = { viewModel.setEditMode(it) },
-                        onOpenWidgetPicker = { viewModel.setShowWidgetPicker(true) },
-                        onOpenWallpaperPicker = {
-                            runCatching {
-                                startActivity(Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), "Choose Wallpaper"))
-                            }
+                        onAddHomePage = { viewModel.addHomePage() },
+                        onReorderHomePage = { from, to -> viewModel.reorderHomePage(from, to) },
+                        onDeleteHomePage = { page -> viewModel.deleteHomePage(page) },
+                        onToggleSelectItem = { id -> viewModel.toggleSelectItem(id) },
+                        onClearSelection = { viewModel.clearSelection() },
+                        onGroupSelectedIntoFolder = { viewModel.groupSelectedIntoFolder() },
+                        onRemoveSelectedItems = { viewModel.removeSelectedItems() },
+                        onLaunchGoogleSearch = {
+                            val googleIntent = Intent(Intent.ACTION_WEB_SEARCH).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            val ok = runCatching { startActivity(googleIntent); true }.getOrDefault(false)
+                            if (!ok) viewModel.setShowSearchOverlay(true)
                         },
+                        onOpenWidgetPicker = { viewModel.setShowWidgetPicker(true) },
+                        onOpenWallpaperPicker = { showWallpaperPicker = true },
                         onOpenSettings = { showSettings = true },
                         onOpenDrawer = {
                             scope.launch {
@@ -238,6 +288,14 @@ class LauncherActivity : FragmentActivity() {
                         iconLoader = container.iconLoaderPipeline,
                         onSearchQueryChange = { viewModel.updateSearchQuery(it) },
                         onSelectCategory = { viewModel.selectCategory(it) },
+                        onToggleSortMode = {
+                            viewModel.updatePreferences { prefs ->
+                                val next = if (prefs.drawerSortMode == DrawerSortMode.ALPHABETICAL) {
+                                    DrawerSortMode.MOST_USED
+                                } else DrawerSortMode.ALPHABETICAL
+                                prefs.copy(drawerSortMode = next)
+                            }
+                        },
                         onLaunchApp = { app, v, b -> viewModel.launchApp(app, v, b) },
                         onLongPressApp = { app -> viewModel.openShortcutPopup(app, null) },
                         onAddAppToHome = { app ->
@@ -263,6 +321,7 @@ class LauncherActivity : FragmentActivity() {
                         iconLoader = container.iconLoaderPipeline,
                         isEditMode = state.isEditMode,
                         onRenameFolder = { id, title -> viewModel.renameFolder(id, title) },
+                        onSetFolderTint = { id, tint -> viewModel.setFolderTint(id, tint) },
                         onLaunchChild = { child, v, b ->
                             val entry = appsByKey[child.componentKey]
                             if (entry != null) viewModel.launchApp(entry, v, b)
@@ -276,6 +335,10 @@ class LauncherActivity : FragmentActivity() {
                         shortcuts = state.shortcutPopupItems,
                         homeItemId = state.shortcutPopupHomeItemId,
                         onLaunchShortcut = { sc, v, b -> viewModel.launchShortcut(sc.packageName, sc.id, sc.userSerial, v, b) },
+                        onAddToHome = { app ->
+                            viewModel.addAppToHome(app, (pagerState.currentPage - 1).coerceAtLeast(0))
+                            scope.launch { drawerProgress.animateTo(0f) }
+                        },
                         onAppInfo = { app ->
                             container.launcherAppsMonitor.openAppInfo(
                                 android.content.ComponentName(app.packageName, app.className),
@@ -288,8 +351,27 @@ class LauncherActivity : FragmentActivity() {
                         onToggleHide = { app -> viewModel.hideApp(app, !app.isHidden) },
                         onToggleLock = { app -> viewModel.lockApp(app, !app.isLocked) },
                         onRenameApp = { app, label -> viewModel.renameApp(app, label) },
+                        onPickCustomIcon = { app ->
+                            pendingCustomIconApp = app
+                            customIconPickerLauncher.launch(arrayOf("image/*"))
+                        },
+                        onResetCustomIcon = { app -> viewModel.setCustomAppIcon(app, null) },
                         onRemoveFromHome = { homeId -> viewModel.removeHomeItem(homeId) },
+                        onSelectItem = { homeId -> viewModel.toggleSelectItem(homeId) },
                         onDismiss = { viewModel.dismissShortcutPopup() }
+                    )
+
+                    UniversalSearchOverlay(
+                        visible = state.showSearchOverlay,
+                        query = state.searchQuery,
+                        searchResults = state.searchResults,
+                        preferences = state.preferences,
+                        iconLoader = container.iconLoaderPipeline,
+                        onQueryChange = { viewModel.updateSearchQuery(it) },
+                        onLaunchApp = { app, v, b -> viewModel.launchApp(app, v, b) },
+                        onLaunchShortcut = { sc, v, b -> viewModel.launchShortcut(sc.packageName, sc.id, sc.userSerial, v, b) },
+                        onOpenSettingResult = { showSettings = true },
+                        onDismiss = { viewModel.setShowSearchOverlay(false) }
                     )
 
                     if (state.showWidgetPicker) {
@@ -305,12 +387,24 @@ class LauncherActivity : FragmentActivity() {
                         )
                     }
 
+                    if (showWallpaperPicker) {
+                        WallpaperPickerSheet(
+                            onApplyBundled = { resId -> viewModel.applyBundledWallpaper(resId) },
+                            onOpenSystemPicker = {
+                                runCatching {
+                                    startActivity(Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), "Choose Wallpaper"))
+                                }
+                            },
+                            onDismiss = { showWallpaperPicker = false }
+                        )
+                    }
+
                     AnimatedVisibility(visible = showSettings, enter = fadeIn(), exit = fadeOut()) {
                         SettingsScreen(
                             preferences = state.preferences,
                             hiddenOrLockedApps = state.apps.filter { it.isHidden || it.isLocked },
                             installedIconPacks = iconPacks,
-                            isDefaultLauncher = DefaultLauncherHelper.isDefaultLauncher(this@LauncherActivity),
+                            isDefaultLauncher = isDefaultLauncherState,
                             onUpdatePrefs = { transform -> viewModel.updatePreferences(transform) },
                             onUnhideApp = { app -> viewModel.hideApp(app, false) },
                             onUnlockApp = { app -> viewModel.lockApp(app, false) },
@@ -318,15 +412,16 @@ class LauncherActivity : FragmentActivity() {
                             onImportBackup = { importBackupLauncher.launch(arrayOf("application/json")) },
                             onResetLayout = { viewModel.resetToDefaults() },
                             onMakeDefaultLauncher = { startActivity(DefaultLauncherHelper.createDefaultLauncherIntent(this@LauncherActivity)) },
+                            onOpenWallpaperPicker = { showWallpaperPicker = true },
                             onClose = { showSettings = false }
                         )
                     }
 
                     if (!state.preferences.onboardingCompleted) {
                         OnboardingFlow(
-                            hasNotificationListener = LumenNotificationListenerService.isPermissionGranted(this@LauncherActivity),
-                            hasAccessibilityEnabled = LumenAccessibilityService.isEnabled(this@LauncherActivity),
-                            isDefaultLauncher = DefaultLauncherHelper.isDefaultLauncher(this@LauncherActivity),
+                            hasNotificationListener = hasNotificationListenerState,
+                            hasAccessibilityEnabled = hasAccessibilityEnabledState,
+                            isDefaultLauncher = isDefaultLauncherState,
                             onRequestNotificationListener = {
                                 runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
                             },
@@ -351,6 +446,14 @@ class LauncherActivity : FragmentActivity() {
         (application as LumenApplication).container.appWidgetHost.safeStartListening()
     }
 
+    override fun onResume() {
+        super.onResume()
+        refreshSystemPermissionStates()
+        if (::viewModel.isInitialized) {
+            viewModel.refreshSmartFeed()
+        }
+    }
+
     override fun onStop() {
         super.onStop()
         (application as LumenApplication).container.appWidgetHost.safeStopListening()
@@ -361,6 +464,37 @@ class LauncherActivity : FragmentActivity() {
         if (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_HOME)) {
             viewModel.onHomeButtonPressed()
         }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_CONFIGURE_WIDGET && pendingWidgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+            val desc = pendingWidgetDescriptor
+            val widgetId = pendingWidgetId
+            pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+            pendingWidgetDescriptor = null
+            if (resultCode == Activity.RESULT_OK && desc != null) {
+                viewModel.addWidgetToHome(
+                    appWidgetId = widgetId,
+                    providerComponent = desc.info.provider.flattenToString(),
+                    spanX = desc.minSpanX,
+                    spanY = desc.minSpanY,
+                    pageIndex = currentHomePageIndex
+                )
+            } else {
+                runCatching {
+                    (application as LumenApplication).container.appWidgetHost.deleteAppWidgetId(widgetId)
+                }
+            }
+        }
+    }
+
+    private fun refreshSystemPermissionStates() {
+        isDefaultLauncherState = DefaultLauncherHelper.isDefaultLauncher(this)
+        hasNotificationListenerState = LumenNotificationListenerService.isPermissionGranted(this)
+        hasAccessibilityEnabledState = LumenAccessibilityService.isEnabled(this)
+        hasCalendarPermissionState = (application as LumenApplication).container.smartFeedRepository.hasCalendarPermission()
     }
 
     private fun startAddWidgetFlow(desc: WidgetProviderDescriptor) {
@@ -380,21 +514,34 @@ class LauncherActivity : FragmentActivity() {
     }
 
     private fun launchWidgetConfigureOrPlace(widgetId: Int, desc: WidgetProviderDescriptor) {
-        viewModel.addWidgetToHome(
-            appWidgetId = widgetId,
-            providerComponent = desc.info.provider.flattenToString(),
-            spanX = desc.minSpanX,
-            spanY = desc.minSpanY,
-            pageIndex = 0
-        )
         if (desc.info.configure != null) {
-            runCatching {
+            val launched = runCatching {
                 (application as LumenApplication).container.appWidgetHost
-                    .startAppWidgetConfigureActivityForResult(this, widgetId, 0, 1001, null)
+                    .startAppWidgetConfigureActivityForResult(this, widgetId, 0, REQUEST_CONFIGURE_WIDGET, null)
+                true
+            }.getOrDefault(false)
+            if (!launched) {
+                viewModel.addWidgetToHome(
+                    appWidgetId = widgetId,
+                    providerComponent = desc.info.provider.flattenToString(),
+                    spanX = desc.minSpanX,
+                    spanY = desc.minSpanY,
+                    pageIndex = currentHomePageIndex
+                )
+                pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+                pendingWidgetDescriptor = null
             }
+        } else {
+            viewModel.addWidgetToHome(
+                appWidgetId = widgetId,
+                providerComponent = desc.info.provider.flattenToString(),
+                spanX = desc.minSpanX,
+                spanY = desc.minSpanY,
+                pageIndex = currentHomePageIndex
+            )
+            pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
+            pendingWidgetDescriptor = null
         }
-        pendingWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
-        pendingWidgetDescriptor = null
     }
 
     private fun authenticateAndLaunch(app: AppEntry, bounds: android.graphics.Rect?) {
@@ -406,7 +553,11 @@ class LauncherActivity : FragmentActivity() {
             mgr.canAuthenticate()
         }
         if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) {
-            viewModel.performAppLaunch(app, null, bounds)
+            Toast.makeText(
+                this,
+                "Authentication unavailable. The app remains locked.",
+                Toast.LENGTH_LONG
+            ).show()
             return
         }
         val prompt = BiometricPrompt(

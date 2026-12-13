@@ -15,6 +15,7 @@ import com.lumen.launcher.domain.model.AppCategory
 import com.lumen.launcher.domain.model.AppEntry
 import com.lumen.launcher.domain.model.AppShortcutItem
 import com.lumen.launcher.domain.model.CalendarPreviewEvent
+import com.lumen.launcher.domain.model.FolderTint
 import com.lumen.launcher.domain.model.GestureAction
 import com.lumen.launcher.domain.model.HomeItem
 import com.lumen.launcher.domain.model.LauncherPreferences
@@ -74,6 +75,7 @@ data class LauncherUiState(
     val shortcutPopupHomeItemId: String? = null,
     val showWidgetPicker: Boolean = false,
     val showSearchOverlay: Boolean = false,
+    val selectedItemIds: Set<String> = emptySet(),
     val reducedMotion: Boolean = false
 )
 
@@ -94,8 +96,11 @@ class LauncherViewModel(
     private val _shortcutPopup = MutableStateFlow<Triple<AppEntry, List<AppShortcutItem>, String?>?>(null)
     private val _showWidgetPicker = MutableStateFlow(false)
     private val _showSearchOverlay = MutableStateFlow(false)
+    private val _minPageCount = MutableStateFlow(2)
+    private val _selectedItemIds = MutableStateFlow<Set<String>>(emptySet())
     private val _calendarEvents = MutableStateFlow<List<CalendarPreviewEvent>>(emptyList())
     private val _telemetry = MutableStateFlow(container.smartFeedRepository.readDeviceTelemetry())
+    private var knownAppKeys: Set<String> = emptySet()
 
     val mergedAppsFlow: StateFlow<List<AppEntry>> = combine(
         container.launcherAppsMonitor.rawApps,
@@ -147,21 +152,28 @@ class LauncherViewModel(
         FeedSnapshot(cards, cal, tel, media, reduced)
     }
 
+    private val miscOverlayFlow = combine(
+        _showWidgetPicker,
+        _showSearchOverlay,
+        _minPageCount,
+        _selectedItemIds
+    ) { widgetPicker, searchOverlay, minPages, selectedIds ->
+        MiscOverlaySnapshot(widgetPicker, searchOverlay, minPages, selectedIds)
+    }
+
     val uiState: StateFlow<LauncherUiState> = combine(
         baseFlow,
         overlayFlow,
         feedFlow,
         container.launcherAppsMonitor.shortcutsByPackage,
-        _showWidgetPicker,
-        _showSearchOverlay
+        miscOverlayFlow
     ) { values ->
         val base = values[0] as BaseSnapshot
         val overlay = values[1] as OverlaySnapshot
         val feed = values[2] as FeedSnapshot
         @Suppress("UNCHECKED_CAST")
         val shortcutsMap = values[3] as Map<String, List<AppShortcutItem>>
-        val widgetPicker = values[4] as Boolean
-        val searchOverlay = values[5] as Boolean
+        val misc = values[4] as MiscOverlaySnapshot
 
         val maxPage = base.homeItems.filter { !it.inDock }.maxOfOrNull { it.pageIndex } ?: 0
         val results = SearchMatcher.search(
@@ -176,7 +188,7 @@ class LauncherViewModel(
             blurredWallpaper = base.blur,
             apps = base.apps,
             homeItems = base.homeItems,
-            pageCount = (maxPage + 1).coerceAtLeast(2),
+            pageCount = (maxPage + 1).coerceAtLeast(misc.minPages),
             smartFeedCards = feed.cards,
             calendarEvents = feed.calendarEvents,
             deviceTelemetry = feed.telemetry,
@@ -189,8 +201,9 @@ class LauncherViewModel(
             shortcutPopupApp = overlay.shortcutPopup?.first,
             shortcutPopupItems = overlay.shortcutPopup?.second.orEmpty(),
             shortcutPopupHomeItemId = overlay.shortcutPopup?.third,
-            showWidgetPicker = widgetPicker,
-            showSearchOverlay = searchOverlay,
+            showWidgetPicker = misc.showWidgetPicker,
+            showSearchOverlay = misc.showSearchOverlay,
+            selectedItemIds = misc.selectedItemIds,
             reducedMotion = feed.reducedMotion
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, LauncherUiState())
@@ -206,8 +219,19 @@ class LauncherViewModel(
                             columns = prefs.gridColumns,
                             rows = prefs.gridRows
                         )
+                        val currentKeys = apps.map { it.componentKey }.toSet()
+                        if (knownAppKeys.isNotEmpty() && prefs.autoAddNewAppsToHome && !prefs.lockHomeLayout) {
+                            val added = apps.filter { it.componentKey !in knownAppKeys }
+                            added.forEach { newApp ->
+                                val alreadyOnHome = uiState.value.homeItems.any {
+                                    (it is HomeItem.App && it.componentKey == newApp.componentKey)
+                                }
+                                if (!alreadyOnHome) addAppToHome(newApp, 0)
+                            }
+                        }
+                        knownAppKeys = currentKeys
                         container.layoutRepository.reconcileMissingApps(
-                            installedKeys = apps.map { it.componentKey }.toSet(),
+                            installedKeys = currentKeys,
                             nowEpochMs = System.currentTimeMillis()
                         )
                     }
@@ -229,6 +253,7 @@ class LauncherViewModel(
         _shortcutPopup.value = null
         _showWidgetPicker.value = false
         _showSearchOverlay.value = false
+        _selectedItemIds.value = emptySet()
         _searchQuery.value = ""
         _events.tryEmit(LauncherUiEvent.HomePressed)
     }
@@ -279,6 +304,12 @@ class LauncherViewModel(
         if (!enabled) _showWidgetPicker.value = false
     }
 
+    fun addHomePage(): Int {
+        val next = (uiState.value.pageCount + 1).coerceAtMost(8)
+        _minPageCount.value = next
+        return next - 1
+    }
+
     fun openFolder(folderId: String?) {
         _openFolderId.value = folderId
     }
@@ -290,6 +321,65 @@ class LauncherViewModel(
                 else it
             }
             container.layoutRepository.saveLayout(updated)
+        }
+    }
+
+    fun setFolderTint(folderId: String, tint: FolderTint) {
+        viewModelScope.launch {
+            val updated = uiState.value.homeItems.map {
+                if (it is HomeItem.Folder && it.id == folderId) it.copy(folderTint = tint)
+                else it
+            }
+            container.layoutRepository.saveLayout(updated)
+        }
+    }
+
+    fun toggleSelectItem(itemId: String) {
+        val current = _selectedItemIds.value
+        _selectedItemIds.value = if (itemId in current) current - itemId else current + itemId
+    }
+
+    fun clearSelection() {
+        _selectedItemIds.value = emptySet()
+    }
+
+    fun groupSelectedIntoFolder() {
+        val selected = _selectedItemIds.value
+        if (selected.size < 2) return
+        viewModelScope.launch {
+            val next = GridPlacementEngine.groupItemsIntoFolder(uiState.value.homeItems, selected)
+            container.layoutRepository.saveLayout(next)
+            _selectedItemIds.value = emptySet()
+        }
+    }
+
+    fun removeSelectedItems() {
+        val selected = _selectedItemIds.value
+        if (selected.isEmpty()) return
+        if (uiState.value.preferences.lockHomeLayout) {
+            _events.tryEmit(LauncherUiEvent.ShowMessage("Home screen layout is locked"))
+            return
+        }
+        viewModelScope.launch {
+            val next = uiState.value.homeItems.filterNot { it.id in selected }
+            container.layoutRepository.saveLayout(next)
+            _selectedItemIds.value = emptySet()
+        }
+    }
+
+    fun reorderHomePage(fromPage: Int, toPage: Int) {
+        viewModelScope.launch {
+            val next = GridPlacementEngine.reorderPage(uiState.value.homeItems, fromPage, toPage)
+            container.layoutRepository.saveLayout(next)
+        }
+    }
+
+    fun deleteHomePage(pageIndex: Int) {
+        if (uiState.value.pageCount <= 1) return
+        viewModelScope.launch {
+            val next = GridPlacementEngine.deletePage(uiState.value.homeItems, pageIndex)
+            _minPageCount.value = (uiState.value.pageCount - 1).coerceAtLeast(1)
+            container.layoutRepository.saveLayout(next)
         }
     }
 
@@ -353,6 +443,10 @@ class LauncherViewModel(
     }
 
     fun dropItemOnGrid(draggedId: String, targetPage: Int, targetX: Int, targetY: Int) {
+        if (uiState.value.preferences.lockHomeLayout) {
+            _events.tryEmit(LauncherUiEvent.ShowMessage("Home screen layout is locked"))
+            return
+        }
         viewModelScope.launch {
             val prefs = uiState.value.preferences
             val next = GridPlacementEngine.dropItemOnGrid(
@@ -369,6 +463,10 @@ class LauncherViewModel(
     }
 
     fun dropItemInDock(draggedId: String, targetDockIndex: Int) {
+        if (uiState.value.preferences.lockHomeLayout) {
+            _events.tryEmit(LauncherUiEvent.ShowMessage("Home screen layout is locked"))
+            return
+        }
         viewModelScope.launch {
             val prefs = uiState.value.preferences
             val next = GridPlacementEngine.dropItemInDock(
@@ -382,6 +480,10 @@ class LauncherViewModel(
     }
 
     fun removeHomeItem(itemId: String) {
+        if (uiState.value.preferences.lockHomeLayout) {
+            _events.tryEmit(LauncherUiEvent.ShowMessage("Home screen layout is locked"))
+            return
+        }
         viewModelScope.launch {
             val item = uiState.value.homeItems.find { it.id == itemId }
             if (item is HomeItem.Widget) {
@@ -396,29 +498,56 @@ class LauncherViewModel(
         viewModelScope.launch {
             val prefs = uiState.value.preferences
             val current = uiState.value.homeItems
-            val cell = GridPlacementEngine.findFirstAvailableCell(
-                items = current,
-                columns = prefs.gridColumns,
-                rows = prefs.gridRows,
-                spanX = spanX,
-                spanY = spanY,
-                preferredPage = pageIndex
-            )
+
+            if (appWidgetId < 0 || providerComponent.isBlank()) {
+                runCatching { container.appWidgetHost.deleteAppWidgetId(appWidgetId) }
+                _events.tryEmit(LauncherUiEvent.ShowMessage("Invalid widget"))
+                return@launch
+            }
+
+            val safeSpanX = spanX.coerceIn(1, prefs.gridColumns)
+            val safeSpanY = spanY.coerceIn(1, prefs.gridRows)
+
+            val cell = runCatching {
+                GridPlacementEngine.findFirstAvailableCell(
+                    items = current,
+                    columns = prefs.gridColumns,
+                    rows = prefs.gridRows,
+                    spanX = safeSpanX,
+                    spanY = safeSpanY,
+                    preferredPage = pageIndex
+                )
+            }.getOrElse {
+                runCatching { container.appWidgetHost.deleteAppWidgetId(appWidgetId) }
+                _events.tryEmit(LauncherUiEvent.ShowMessage("Could not place widget"))
+                return@launch
+            }
+
             val widget = HomeItem.Widget(
                 id = "widget_${UUID.randomUUID()}",
                 pageIndex = cell.pageIndex,
                 cellX = cell.x,
                 cellY = cell.y,
-                spanX = spanX.coerceAtMost(prefs.gridColumns),
-                spanY = spanY.coerceAtMost(prefs.gridRows),
+                spanX = safeSpanX,
+                spanY = safeSpanY,
                 appWidgetId = appWidgetId,
                 providerComponent = providerComponent
             )
-            container.layoutRepository.saveLayout(current + widget)
+
+            runCatching {
+                container.layoutRepository.saveLayout(current + widget)
+            }.onFailure {
+                runCatching { container.appWidgetHost.deleteAppWidgetId(appWidgetId) }
+                _events.tryEmit(LauncherUiEvent.ShowMessage("Could not save widget"))
+            }
         }
     }
 
     fun resizeWidget(widgetId: String, newSpanX: Int, newSpanY: Int) {
+        if (uiState.value.preferences.lockHomeLayout) {
+            _events.tryEmit(LauncherUiEvent.ShowMessage("Home screen layout is locked"))
+            return
+        }
         viewModelScope.launch {
             val prefs = uiState.value.preferences
             val next = GridPlacementEngine.resizeWidget(
@@ -470,6 +599,25 @@ class LauncherViewModel(
                 container.layoutRepository.clearCustomLabel(app.componentKey)
             } else {
                 container.layoutRepository.updateAppCustomization(app.componentKey, customLabel = customLabel.trim())
+            }
+        }
+    }
+
+    fun setCustomAppIcon(app: AppEntry, iconUri: String?) {
+        viewModelScope.launch {
+            if (iconUri.isNullOrBlank()) {
+                container.layoutRepository.clearCustomIcon(app.componentKey)
+            } else {
+                container.layoutRepository.updateAppCustomization(app.componentKey, customIconUri = iconUri)
+            }
+            container.iconLoaderPipeline.clearCaches()
+        }
+    }
+
+    fun applyBundledWallpaper(drawableResId: Int) {
+        container.wallpaperThemeEngine.applyBundledWallpaper(drawableResId) { ok ->
+            if (!ok) {
+                _events.tryEmit(LauncherUiEvent.ShowMessage("Unable to set system wallpaper"))
             }
         }
     }
@@ -527,7 +675,7 @@ class LauncherViewModel(
 
     suspend fun exportBackupJson(): String {
         val prefs = container.preferencesStore.preferences.first()
-        val payload = container.layoutRepository.exportBackup(prefs)
+        val payload = container.layoutRepository.exportBackup(prefs, uiState.value.smartFeedCards)
         return json.encodeToString(payload)
     }
 
@@ -542,10 +690,15 @@ class LauncherViewModel(
 
     fun resetToDefaults() {
         viewModelScope.launch {
+            uiState.value.homeItems.filterIsInstance<HomeItem.Widget>().forEach { widget ->
+                runCatching { container.appWidgetHost.deleteAppWidgetId(widget.appWidgetId) }
+            }
+            _minPageCount.value = 2
+            _selectedItemIds.value = emptySet()
             container.preferencesStore.resetAll()
             container.layoutRepository.clearLayout()
             val apps = mergedAppsFlow.value
-            container.layoutRepository.seedInitialHomeIfEmpty(apps, 5, 5, 6)
+            container.layoutRepository.seedInitialHomeIfEmpty(apps, 5, 5, 5)
         }
     }
 
@@ -571,5 +724,12 @@ class LauncherViewModel(
         val telemetry: DeviceTelemetry,
         val media: ActiveMediaState?,
         val reducedMotion: Boolean
+    )
+
+    private data class MiscOverlaySnapshot(
+        val showWidgetPicker: Boolean,
+        val showSearchOverlay: Boolean,
+        val minPages: Int,
+        val selectedItemIds: Set<String>
     )
 }

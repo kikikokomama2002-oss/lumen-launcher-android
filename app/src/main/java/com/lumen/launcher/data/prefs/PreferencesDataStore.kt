@@ -10,11 +10,14 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.lumen.launcher.domain.model.AccentSource
+import com.lumen.launcher.domain.model.DrawerLayoutMode
+import com.lumen.launcher.domain.model.DrawerSortMode
 import com.lumen.launcher.domain.model.DrawerStyle
 import com.lumen.launcher.domain.model.GestureAction
 import com.lumen.launcher.domain.model.IconShape
 import com.lumen.launcher.domain.model.LauncherPreferences
 import com.lumen.launcher.domain.model.ThemeMode
+import com.lumen.launcher.domain.model.TopSearchBarMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -28,11 +31,21 @@ class PreferencesDataStore(private val context: Context) {
         val DOCK_COUNT = intPreferencesKey("dock_count")
         val ICON_SCALE = floatPreferencesKey("icon_scale")
         val ICON_SHAPE = stringPreferencesKey("icon_shape")
+        val SHOW_ICON_FRAMES = booleanPreferencesKey("show_icon_frames")
         val THEMED_MONOCHROME = booleanPreferencesKey("themed_monochrome_icons")
         val ICON_PACK = stringPreferencesKey("icon_pack")
         val SHOW_HOME_LABELS = booleanPreferencesKey("show_home_labels")
         val SHOW_DRAWER_LABELS = booleanPreferencesKey("show_drawer_labels")
         val DRAWER_STYLE = stringPreferencesKey("drawer_style")
+        val DRAWER_LAYOUT_MODE = stringPreferencesKey("drawer_layout_mode")
+        val DRAWER_GRID_COLUMNS = intPreferencesKey("drawer_grid_columns")
+        val DRAWER_GRID_ROWS = intPreferencesKey("drawer_grid_rows")
+        val DRAWER_SORT_MODE = stringPreferencesKey("drawer_sort_mode")
+        val SHOW_APPS_BUTTON = booleanPreferencesKey("show_apps_button")
+        val TOP_SEARCH_BAR_MODE = stringPreferencesKey("top_search_bar_mode")
+        val AUTO_ADD_NEW_APPS = booleanPreferencesKey("auto_add_new_apps")
+        val LOCK_HOME_LAYOUT = booleanPreferencesKey("lock_home_layout")
+        val SWIPE_DOWN_FOR_NOTIFICATIONS = booleanPreferencesKey("swipe_down_for_notifications")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val ACCENT_SOURCE = stringPreferencesKey("accent_source")
         val CUSTOM_ACCENT = intPreferencesKey("custom_accent")
@@ -50,76 +63,69 @@ class PreferencesDataStore(private val context: Context) {
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
     }
 
-    val preferences: Flow<LauncherPreferences> = context.lumenDataStore.data.map { prefs ->
-        LauncherPreferences(
-            gridColumns = prefs[Keys.GRID_COLUMNS] ?: 5,
-            gridRows = prefs[Keys.GRID_ROWS] ?: 6,
-            dockCount = prefs[Keys.DOCK_COUNT] ?: 5,
-            iconScale = prefs[Keys.ICON_SCALE] ?: 1.0f,
-            iconShape = prefs[Keys.ICON_SHAPE]?.let { runCatching { IconShape.valueOf(it) }.getOrNull() } ?: IconShape.SQUIRCLE,
-            themedMonochromeIcons = prefs[Keys.THEMED_MONOCHROME] ?: false,
-            iconPackPackage = prefs[Keys.ICON_PACK]?.takeIf { it.isNotBlank() },
-            showHomeLabels = prefs[Keys.SHOW_HOME_LABELS] ?: true,
-            showDrawerLabels = prefs[Keys.SHOW_DRAWER_LABELS] ?: true,
-            drawerStyle = prefs[Keys.DRAWER_STYLE]?.let { runCatching { DrawerStyle.valueOf(it) }.getOrNull() } ?: DrawerStyle.VERTICAL_GRID,
-            themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.AUTO,
-            accentSource = prefs[Keys.ACCENT_SOURCE]?.let { runCatching { AccentSource.valueOf(it) }.getOrNull() } ?: AccentSource.WALLPAPER,
-            customAccentArgb = prefs[Keys.CUSTOM_ACCENT] ?: 0xFF4B6D9B.toInt(),
-            blurStrength = prefs[Keys.BLUR_STRENGTH] ?: 0.78f,
-            animationSpeed = prefs[Keys.ANIM_SPEED] ?: 1.0f,
-            hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
-            gyroParallaxEnabled = prefs[Keys.GYRO_PARALLAX] ?: false,
-            showNotificationBadges = prefs[Keys.SHOW_BADGES] ?: true,
-            showBadgeCounts = prefs[Keys.SHOW_BADGE_COUNTS] ?: true,
-            swipeUpGesture = prefs[Keys.GESTURE_SWIPE_UP]?.let { runCatching { GestureAction.valueOf(it) }.getOrNull() } ?: GestureAction.OPEN_DRAWER,
-            swipeDownGesture = prefs[Keys.GESTURE_SWIPE_DOWN]?.let { runCatching { GestureAction.valueOf(it) }.getOrNull() } ?: GestureAction.OPEN_NOTIFICATIONS,
-            doubleTapGesture = prefs[Keys.GESTURE_DOUBLE_TAP]?.let { runCatching { GestureAction.valueOf(it) }.getOrNull() } ?: GestureAction.LOCK_SCREEN,
-            pinchGesture = prefs[Keys.GESTURE_PINCH]?.let { runCatching { GestureAction.valueOf(it) }.getOrNull() } ?: GestureAction.EDIT_MODE,
-            twoFingerSwipeUpGesture = prefs[Keys.GESTURE_TWO_FINGER_UP]?.let { runCatching { GestureAction.valueOf(it) }.getOrNull() } ?: GestureAction.OPEN_SEARCH,
-            onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false
-        )
-    }
+    private fun readPrefs(prefs: Preferences): LauncherPreferences = LauncherPreferences(
+        gridColumns = prefs[Keys.GRID_COLUMNS] ?: 5,
+        gridRows = prefs[Keys.GRID_ROWS] ?: 5,
+        dockCount = prefs[Keys.DOCK_COUNT] ?: 5,
+        iconScale = prefs[Keys.ICON_SCALE] ?: 1.0f,
+        iconShape = prefs[Keys.ICON_SHAPE]?.let { runCatching { IconShape.valueOf(it) }.getOrNull() } ?: IconShape.SQUIRCLE,
+        showIconFrames = prefs[Keys.SHOW_ICON_FRAMES] ?: false,
+        themedMonochromeIcons = prefs[Keys.THEMED_MONOCHROME] ?: false,
+        iconPackPackage = prefs[Keys.ICON_PACK]?.takeIf { it.isNotBlank() },
+        showHomeLabels = prefs[Keys.SHOW_HOME_LABELS] ?: true,
+        showDrawerLabels = prefs[Keys.SHOW_DRAWER_LABELS] ?: true,
+        drawerStyle = prefs[Keys.DRAWER_STYLE]?.let { runCatching { DrawerStyle.valueOf(it) }.getOrNull() } ?: DrawerStyle.VERTICAL_GRID,
+        drawerLayoutMode = prefs[Keys.DRAWER_LAYOUT_MODE]?.let { runCatching { DrawerLayoutMode.valueOf(it) }.getOrNull() } ?: DrawerLayoutMode.VERTICAL,
+        drawerGridColumns = prefs[Keys.DRAWER_GRID_COLUMNS] ?: 4,
+        drawerGridRows = prefs[Keys.DRAWER_GRID_ROWS] ?: 5,
+        drawerSortMode = prefs[Keys.DRAWER_SORT_MODE]?.let { runCatching { DrawerSortMode.valueOf(it) }.getOrNull() } ?: DrawerSortMode.ALPHABETICAL,
+        showAppsButton = prefs[Keys.SHOW_APPS_BUTTON] ?: true,
+        topSearchBarMode = prefs[Keys.TOP_SEARCH_BAR_MODE]?.let { runCatching { TopSearchBarMode.valueOf(it) }.getOrNull() } ?: TopSearchBarMode.FINDER,
+        autoAddNewAppsToHome = prefs[Keys.AUTO_ADD_NEW_APPS] ?: true,
+        lockHomeLayout = prefs[Keys.LOCK_HOME_LAYOUT] ?: false,
+        swipeDownForNotifications = prefs[Keys.SWIPE_DOWN_FOR_NOTIFICATIONS] ?: false,
+        themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.LIGHT,
+        accentSource = prefs[Keys.ACCENT_SOURCE]?.let { runCatching { AccentSource.valueOf(it) }.getOrNull() } ?: AccentSource.WALLPAPER,
+        customAccentArgb = prefs[Keys.CUSTOM_ACCENT] ?: 0xFF1E6EE8.toInt(),
+        blurStrength = prefs[Keys.BLUR_STRENGTH] ?: 0.78f,
+        animationSpeed = prefs[Keys.ANIM_SPEED] ?: 1.0f,
+        hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
+        gyroParallaxEnabled = prefs[Keys.GYRO_PARALLAX] ?: false,
+        showNotificationBadges = prefs[Keys.SHOW_BADGES] ?: true,
+        showBadgeCounts = prefs[Keys.SHOW_BADGE_COUNTS] ?: true,
+        swipeUpGesture = prefs[Keys.GESTURE_SWIPE_UP]?.let { runCatching { GestureAction.valueOf(it) }.getOrNull() } ?: GestureAction.OPEN_DRAWER,
+        swipeDownGesture = prefs[Keys.GESTURE_SWIPE_DOWN]?.let { runCatching { GestureAction.valueOf(it) }.getOrNull() } ?: GestureAction.OPEN_DRAWER,
+        doubleTapGesture = prefs[Keys.GESTURE_DOUBLE_TAP]?.let { runCatching { GestureAction.valueOf(it) }.getOrNull() } ?: GestureAction.LOCK_SCREEN,
+        pinchGesture = prefs[Keys.GESTURE_PINCH]?.let { runCatching { GestureAction.valueOf(it) }.getOrNull() } ?: GestureAction.EDIT_MODE,
+        twoFingerSwipeUpGesture = prefs[Keys.GESTURE_TWO_FINGER_UP]?.let { runCatching { GestureAction.valueOf(it) }.getOrNull() } ?: GestureAction.OPEN_SEARCH,
+        onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false
+    )
+
+    val preferences: Flow<LauncherPreferences> = context.lumenDataStore.data.map { readPrefs(it) }
 
     suspend fun update(transform: (LauncherPreferences) -> LauncherPreferences) {
         context.lumenDataStore.edit { prefs ->
-            val current = LauncherPreferences(
-                gridColumns = prefs[Keys.GRID_COLUMNS] ?: 5,
-                gridRows = prefs[Keys.GRID_ROWS] ?: 6,
-                dockCount = prefs[Keys.DOCK_COUNT] ?: 5,
-                iconScale = prefs[Keys.ICON_SCALE] ?: 1.0f,
-                iconShape = prefs[Keys.ICON_SHAPE]?.let { runCatching { IconShape.valueOf(it) }.getOrNull() } ?: IconShape.SQUIRCLE,
-                themedMonochromeIcons = prefs[Keys.THEMED_MONOCHROME] ?: false,
-                iconPackPackage = prefs[Keys.ICON_PACK]?.takeIf { it.isNotBlank() },
-                showHomeLabels = prefs[Keys.SHOW_HOME_LABELS] ?: true,
-                showDrawerLabels = prefs[Keys.SHOW_DRAWER_LABELS] ?: true,
-                drawerStyle = prefs[Keys.DRAWER_STYLE]?.let { runCatching { DrawerStyle.valueOf(it) }.getOrNull() } ?: DrawerStyle.VERTICAL_GRID,
-                themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.AUTO,
-                accentSource = prefs[Keys.ACCENT_SOURCE]?.let { runCatching { AccentSource.valueOf(it) }.getOrNull() } ?: AccentSource.WALLPAPER,
-                customAccentArgb = prefs[Keys.CUSTOM_ACCENT] ?: 0xFF4B6D9B.toInt(),
-                blurStrength = prefs[Keys.BLUR_STRENGTH] ?: 0.78f,
-                animationSpeed = prefs[Keys.ANIM_SPEED] ?: 1.0f,
-                hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
-                gyroParallaxEnabled = prefs[Keys.GYRO_PARALLAX] ?: false,
-                showNotificationBadges = prefs[Keys.SHOW_BADGES] ?: true,
-                showBadgeCounts = prefs[Keys.SHOW_BADGE_COUNTS] ?: true,
-                swipeUpGesture = prefs[Keys.GESTURE_SWIPE_UP]?.let { runCatching { GestureAction.valueOf(it) }.getOrNull() } ?: GestureAction.OPEN_DRAWER,
-                swipeDownGesture = prefs[Keys.GESTURE_SWIPE_DOWN]?.let { runCatching { GestureAction.valueOf(it) }.getOrNull() } ?: GestureAction.OPEN_NOTIFICATIONS,
-                doubleTapGesture = prefs[Keys.GESTURE_DOUBLE_TAP]?.let { runCatching { GestureAction.valueOf(it) }.getOrNull() } ?: GestureAction.LOCK_SCREEN,
-                pinchGesture = prefs[Keys.GESTURE_PINCH]?.let { runCatching { GestureAction.valueOf(it) }.getOrNull() } ?: GestureAction.EDIT_MODE,
-                twoFingerSwipeUpGesture = prefs[Keys.GESTURE_TWO_FINGER_UP]?.let { runCatching { GestureAction.valueOf(it) }.getOrNull() } ?: GestureAction.OPEN_SEARCH,
-                onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false
-            )
-            val next = transform(current)
-            prefs[Keys.GRID_COLUMNS] = next.gridColumns.coerceIn(4, 7)
-            prefs[Keys.GRID_ROWS] = next.gridRows.coerceIn(4, 8)
+            val next = transform(readPrefs(prefs))
+            prefs[Keys.GRID_COLUMNS] = next.gridColumns.coerceIn(4, 6)
+            prefs[Keys.GRID_ROWS] = next.gridRows.coerceIn(5, 6)
             prefs[Keys.DOCK_COUNT] = next.dockCount.coerceIn(3, 6)
             prefs[Keys.ICON_SCALE] = next.iconScale.coerceIn(0.75f, 1.3f)
             prefs[Keys.ICON_SHAPE] = next.iconShape.name
+            prefs[Keys.SHOW_ICON_FRAMES] = next.showIconFrames
             prefs[Keys.THEMED_MONOCHROME] = next.themedMonochromeIcons
             prefs[Keys.ICON_PACK] = next.iconPackPackage ?: ""
             prefs[Keys.SHOW_HOME_LABELS] = next.showHomeLabels
             prefs[Keys.SHOW_DRAWER_LABELS] = next.showDrawerLabels
             prefs[Keys.DRAWER_STYLE] = next.drawerStyle.name
+            prefs[Keys.DRAWER_LAYOUT_MODE] = next.drawerLayoutMode.name
+            prefs[Keys.DRAWER_GRID_COLUMNS] = next.drawerGridColumns.coerceIn(4, 5)
+            prefs[Keys.DRAWER_GRID_ROWS] = next.drawerGridRows.coerceIn(5, 6)
+            prefs[Keys.DRAWER_SORT_MODE] = next.drawerSortMode.name
+            prefs[Keys.SHOW_APPS_BUTTON] = next.showAppsButton
+            prefs[Keys.TOP_SEARCH_BAR_MODE] = next.topSearchBarMode.name
+            prefs[Keys.AUTO_ADD_NEW_APPS] = next.autoAddNewAppsToHome
+            prefs[Keys.LOCK_HOME_LAYOUT] = next.lockHomeLayout
+            prefs[Keys.SWIPE_DOWN_FOR_NOTIFICATIONS] = next.swipeDownForNotifications
             prefs[Keys.THEME_MODE] = next.themeMode.name
             prefs[Keys.ACCENT_SOURCE] = next.accentSource.name
             prefs[Keys.CUSTOM_ACCENT] = next.customAccentArgb

@@ -58,4 +58,49 @@ class SearchAndPaletteTest {
         val scale = ColorTonalGenerator.generateTonalScale(0xFF4B6D9B.toInt())
         assertTrue(scale.tone95.red >= scale.tone10.red)
     }
+
+    @Test
+    fun `metadata fallback classifies undefined category apps and work profile apps accurately`() {
+        assertEquals(
+            AppCategory.COMMUNICATION,
+            com.lumen.launcher.system.LauncherAppsMonitor.classifyAppByMetadata("com.whatsapp", "WhatsApp", false)
+        )
+        assertEquals(
+            AppCategory.MEDIA,
+            com.lumen.launcher.system.LauncherAppsMonitor.classifyAppByMetadata("com.spotify.music", "Spotify", false)
+        )
+        assertEquals(
+            AppCategory.UTILITIES,
+            com.lumen.launcher.system.LauncherAppsMonitor.classifyAppByMetadata("com.android.deskclock", "Clock", false)
+        )
+        assertEquals(
+            AppCategory.PRODUCTIVITY,
+            com.lumen.launcher.system.LauncherAppsMonitor.classifyAppByMetadata("com.example.any", "Any App", true)
+        )
+    }
+
+    @Test
+    fun `backup v2 payload serializes and deserializes smart feed cards cleanly`() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val payload = com.lumen.launcher.data.repo.LauncherBackupPayload(
+            version = 2,
+            exportedAtEpochMs = 1700000000000L,
+            preferences = com.lumen.launcher.domain.model.LauncherPreferences(
+                drawerSortMode = com.lumen.launcher.domain.model.DrawerSortMode.MOST_USED
+            ),
+            homeItems = emptyList(),
+            folderChildren = emptyList(),
+            customizations = emptyList(),
+            smartFeedCards = listOf(
+                com.lumen.launcher.data.repo.BackupSmartFeedCardDto("MEDIA", 0, isCollapsed = true, isEnabled = true)
+            )
+        )
+        val encoded = json.encodeToString(com.lumen.launcher.data.repo.LauncherBackupPayload.serializer(), payload)
+        val decoded = json.decodeFromString(com.lumen.launcher.data.repo.LauncherBackupPayload.serializer(), encoded)
+        assertEquals(2, decoded.version)
+        assertEquals(com.lumen.launcher.domain.model.DrawerSortMode.MOST_USED, decoded.preferences.drawerSortMode)
+        assertEquals(1, decoded.smartFeedCards.size)
+        assertEquals("MEDIA", decoded.smartFeedCards.first().cardType)
+        assertTrue(decoded.smartFeedCards.first().isCollapsed)
+    }
 }

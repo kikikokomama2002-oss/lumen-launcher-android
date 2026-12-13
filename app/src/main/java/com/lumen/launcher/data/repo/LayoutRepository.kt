@@ -7,6 +7,7 @@ import com.lumen.launcher.data.db.LauncherDao
 import com.lumen.launcher.data.db.SmartFeedCardEntity
 import com.lumen.launcher.domain.model.AppEntry
 import com.lumen.launcher.domain.model.FolderChildItem
+import com.lumen.launcher.domain.model.FolderTint
 import com.lumen.launcher.domain.model.HomeItem
 import com.lumen.launcher.domain.model.LauncherPreferences
 import com.lumen.launcher.domain.model.SmartFeedCardState
@@ -34,7 +35,8 @@ data class BackupHomeItemDto(
     val className: String?,
     val userSerial: Long,
     val label: String,
-    val shortcutId: String?
+    val shortcutId: String?,
+    val folderColor: String = "WHITE"
 )
 
 @Serializable
@@ -59,13 +61,22 @@ data class BackupCustomizationDto(
 )
 
 @Serializable
+data class BackupSmartFeedCardDto(
+    val cardType: String,
+    val orderIndex: Int,
+    val isCollapsed: Boolean,
+    val isEnabled: Boolean
+)
+
+@Serializable
 data class LauncherBackupPayload(
-    val version: Int = 1,
+    val version: Int = 2,
     val exportedAtEpochMs: Long,
     val preferences: LauncherPreferences,
     val homeItems: List<BackupHomeItemDto>,
     val folderChildren: List<BackupFolderChildDto>,
-    val customizations: List<BackupCustomizationDto>
+    val customizations: List<BackupCustomizationDto>,
+    val smartFeedCards: List<BackupSmartFeedCardDto> = emptyList()
 )
 
 class LayoutRepository(private val dao: LauncherDao) {
@@ -211,7 +222,8 @@ class LayoutRepository(private val dao: LauncherDao) {
                         label = item.title,
                         appWidgetId = -1,
                         shortcutId = null,
-                        placeholderUntilEpochMs = null
+                        placeholderUntilEpochMs = null,
+                        folderColor = item.folderTint.name
                     )
                     item.children.forEachIndexed { idx, child ->
                         folderChildren += FolderChildEntity(
@@ -330,6 +342,11 @@ class LayoutRepository(private val dao: LauncherDao) {
         dao.upsertAppCustomization(current.copy(customLabel = null))
     }
 
+    suspend fun clearCustomIcon(componentKey: String) {
+        val current = dao.getAppCustomizationsOnce().find { it.componentKey == componentKey } ?: return
+        dao.upsertAppCustomization(current.copy(customIconUri = null))
+    }
+
     suspend fun saveSmartFeedCards(cards: List<SmartFeedCardState>) {
         dao.upsertSmartFeedCards(
             cards.mapIndexed { idx, c ->
@@ -338,7 +355,7 @@ class LayoutRepository(private val dao: LauncherDao) {
         )
     }
 
-    suspend fun exportBackup(preferences: LauncherPreferences): LauncherBackupPayload {
+    suspend fun exportBackup(preferences: LauncherPreferences, smartFeedCards: List<SmartFeedCardState> = emptyList()): LauncherBackupPayload {
         val items = dao.getHomeItemsOnce().map {
             BackupHomeItemDto(
                 id = it.id, type = it.type, pageIndex = it.pageIndex,
@@ -346,7 +363,8 @@ class LayoutRepository(private val dao: LauncherDao) {
                 inDock = it.inDock, dockIndex = it.dockIndex,
                 componentKey = it.componentKey, packageName = it.packageName,
                 className = it.className, userSerial = it.userSerial,
-                label = it.label, shortcutId = it.shortcutId
+                label = it.label, shortcutId = it.shortcutId,
+                folderColor = it.folderColor
             )
         }
         val children = dao.getFolderChildrenOnce().map {
@@ -365,12 +383,21 @@ class LayoutRepository(private val dao: LauncherDao) {
                 isLocked = it.isLocked
             )
         }
+        val feedDtos = smartFeedCards.map {
+            BackupSmartFeedCardDto(
+                cardType = it.type.name,
+                orderIndex = it.orderIndex,
+                isCollapsed = it.isCollapsed,
+                isEnabled = it.isEnabled
+            )
+        }
         return LauncherBackupPayload(
             exportedAtEpochMs = System.currentTimeMillis(),
             preferences = preferences,
             homeItems = items,
             folderChildren = children,
-            customizations = customs
+            customizations = customs,
+            smartFeedCards = feedDtos
         )
     }
 
@@ -383,7 +410,8 @@ class LayoutRepository(private val dao: LauncherDao) {
                 componentKey = it.componentKey, packageName = it.packageName,
                 className = it.className, userSerial = it.userSerial,
                 label = it.label, appWidgetId = -1, shortcutId = it.shortcutId,
-                placeholderUntilEpochMs = null
+                placeholderUntilEpochMs = null,
+                folderColor = it.folderColor
             )
         }
         val children = payload.folderChildren.map {
@@ -407,6 +435,14 @@ class LayoutRepository(private val dao: LauncherDao) {
                 )
             }
         )
+        if (payload.smartFeedCards.isNotEmpty()) {
+            dao.clearSmartFeedCards()
+            dao.upsertSmartFeedCards(
+                payload.smartFeedCards.map {
+                    SmartFeedCardEntity(it.cardType, it.orderIndex, it.isCollapsed, it.isEnabled)
+                }
+            )
+        }
     }
 
     suspend fun clearLayout() {
@@ -422,8 +458,7 @@ class LayoutRepository(private val dao: LauncherDao) {
         SmartFeedCardState(SmartFeedCardType.RECENT_APPS, 3, isCollapsed = false, isEnabled = true)
     )
 
-    private fun HomeItemEntity.toDomain(children: List<FolderChildEntity>): HomeItem? {
-        return when (type) {
+    private fun HomeItemEntity.toDomain(children: List<FolderChildEntity>): HomeItem? = when (type) {
         "APP" -> HomeItem.App(
             id = id, pageIndex = pageIndex, cellX = cellX, cellY = cellY,
             inDock = inDock, dockIndex = dockIndex,
@@ -443,7 +478,8 @@ class LayoutRepository(private val dao: LauncherDao) {
                     packageName = it.packageName, className = it.className,
                     userSerial = it.userSerial, label = it.label, orderIndex = it.orderIndex
                 )
-            }
+            },
+            folderTint = runCatching { FolderTint.valueOf(folderColor) }.getOrDefault(FolderTint.WHITE)
         )
         "WIDGET" -> if (appWidgetId != -1) {
             HomeItem.Widget(
@@ -461,6 +497,5 @@ class LayoutRepository(private val dao: LauncherDao) {
             placeholderUntilEpochMs = placeholderUntilEpochMs
         )
         else -> null
-        }
     }
 }

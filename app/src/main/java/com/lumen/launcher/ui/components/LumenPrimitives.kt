@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lumen.launcher.domain.model.FolderChildItem
+import com.lumen.launcher.domain.model.FolderTint
 import com.lumen.launcher.domain.model.IconShape
 import com.lumen.launcher.system.IconLoaderPipeline
 import com.lumen.launcher.ui.theme.LocalAnimSpeed
@@ -268,6 +269,7 @@ fun AppIconImage(
     isSuspended: Boolean,
     isWorkProfile: Boolean,
     themedMonochrome: Boolean = false,
+    showIconFrames: Boolean = false,
     size: Dp,
     contentDescription: String,
     modifier: Modifier = Modifier
@@ -277,11 +279,13 @@ fun AppIconImage(
     val surfaceTintArgb = colors.accentSoft.toArgb()
 
     var bitmap by remember(
-        componentName, userSerial, iconShape, iconPackPackage, customIconUri, isSuspended, isWorkProfile, themedMonochrome, accentArgb
+        componentName, userSerial, iconShape, iconPackPackage, customIconUri,
+        isSuspended, isWorkProfile, themedMonochrome, showIconFrames, accentArgb
     ) { mutableStateOf<ImageBitmap?>(null) }
 
     LaunchedEffect(
-        componentName, userSerial, iconShape, iconPackPackage, customIconUri, isSuspended, isWorkProfile, themedMonochrome, accentArgb
+        componentName, userSerial, iconShape, iconPackPackage, customIconUri,
+        isSuspended, isWorkProfile, themedMonochrome, showIconFrames, accentArgb
     ) {
         bitmap = iconLoader.loadIcon(
             componentName = componentName,
@@ -292,6 +296,7 @@ fun AppIconImage(
             isSuspended = isSuspended,
             isWorkProfile = isWorkProfile,
             themedMonochrome = themedMonochrome,
+            showIconFrames = showIconFrames,
             accentArgb = accentArgb,
             surfaceTintArgb = surfaceTintArgb
         ).asImageBitmap()
@@ -303,14 +308,14 @@ fun AppIconImage(
         modifier = modifier
             .size(size)
             .shadow(
-                elevation = 6.dp,
+                elevation = 3.dp,
                 shape = shape,
                 clip = false,
-                ambientColor = Color.Black.copy(alpha = 0.30f),
-                spotColor = Color.Black.copy(alpha = 0.24f)
+                ambientColor = Color.Black.copy(alpha = 0.14f),
+                spotColor = Color.Black.copy(alpha = 0.12f)
             )
             .clip(shape)
-            .background(colors.glassSurface.copy(alpha = 0.26f)),
+            .background(colors.glassSurface.copy(alpha = 0.18f)),
         contentAlignment = Alignment.Center
     ) {
         val img = bitmap
@@ -346,6 +351,8 @@ fun IconTile(
     isDragged: Boolean,
     onHomeSurface: Boolean,
     themedMonochrome: Boolean = false,
+    showIconFrames: Boolean = false,
+    isSelected: Boolean = false,
     interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
     modifier: Modifier = Modifier
 ) {
@@ -355,18 +362,13 @@ fun IconTile(
     val pressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
         targetValue = when {
-            isDragged -> 1.12f
+            isDragged -> 1.10f
             pressed -> 0.92f
             isEditMode -> 0.95f
             else -> 1f
         },
         animationSpec = LumenMotion.snappy(speed, reducedMotion),
         label = "iconPressScale"
-    )
-    val glowAlpha by animateFloatAsState(
-        targetValue = if (pressed) 0.26f else 0f,
-        animationSpec = LumenMotion.snappy(speed, reducedMotion),
-        label = "iconPressGlow"
     )
     val iconSize = (50.dp * iconScale).coerceIn(38.dp, 64.dp)
 
@@ -379,54 +381,46 @@ fun IconTile(
             .alpha(if (isPlaceholder || isSuspended) 0.5f else 1f)
             .semantics { this.contentDescription = label }
             .then(
-                if (isEditMode && !isDragged) {
+                if (isSelected) {
                     Modifier
                         .clip(LumenShapes.Control)
-                        .border(0.75.dp, colors.onSurface.copy(alpha = 0.22f), LumenShapes.Control)
-                        .padding(vertical = 4.dp)
+                        .background(colors.accent.copy(alpha = 0.14f))
+                        .border(1.5.dp, colors.accent, LumenShapes.Control)
+                        .padding(vertical = 3.dp)
                 } else Modifier
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Box(contentAlignment = Alignment.TopEnd) {
-            Box(contentAlignment = Alignment.Center) {
-                if (glowAlpha > 0.01f) {
-                    Box(
-                        modifier = Modifier
-                            .size(iconSize + 10.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.radialGradient(
-                                    colors = listOf(colors.accent.copy(alpha = glowAlpha), Color.Transparent)
-                                )
-                            )
-                    )
-                }
-                AppIconImage(
-                    componentName = componentName,
-                    userSerial = userSerial,
-                    iconLoader = iconLoader,
-                    iconShape = iconShape,
-                    iconPackPackage = iconPackPackage,
-                    customIconUri = customIconUri,
-                    isSuspended = isSuspended,
-                    isWorkProfile = isWorkProfile,
-                    themedMonochrome = themedMonochrome,
-                    size = iconSize,
-                    contentDescription = label
-                )
-            }
+            AppIconImage(
+                componentName = componentName,
+                userSerial = userSerial,
+                iconLoader = iconLoader,
+                iconShape = iconShape,
+                iconPackPackage = iconPackPackage,
+                customIconUri = customIconUri,
+                isSuspended = isSuspended,
+                isWorkProfile = isWorkProfile,
+                themedMonochrome = themedMonochrome,
+                showIconFrames = showIconFrames,
+                size = iconSize,
+                contentDescription = label
+            )
 
-            if (showBadges && notificationCount > 0) {
+            AnimatedVisibility(
+                visible = showBadges && notificationCount > 0 && !isSelected,
+                enter = scaleIn(LumenMotion.snappy(speed, reducedMotion)) + fadeIn(LumenMotion.snappy(speed, reducedMotion)),
+                exit = scaleOut(LumenMotion.snappy(speed, reducedMotion)) + fadeOut(LumenMotion.snappy(speed, reducedMotion))
+            ) {
                 Box(
                     modifier = Modifier
-                        .offset(x = 2.dp, y = (-2).dp)
+                        .offset(x = 3.dp, y = (-3).dp)
                         .clip(CircleShape)
-                        .background(colors.accent)
+                        .background(Color(0xFFEF4444))
                         .border(1.5.dp, colors.surfaceElevated, CircleShape)
                         .padding(
-                            horizontal = if (showBadgeCount) 4.dp else 0.dp,
+                            horizontal = if (showBadgeCount) 4.5.dp else 0.dp,
                             vertical = if (showBadgeCount) 0.5.dp else 0.dp
                         )
                         .then(if (!showBadgeCount) Modifier.size(9.dp) else Modifier),
@@ -435,12 +429,26 @@ fun IconTile(
                     if (showBadgeCount) {
                         Text(
                             text = if (notificationCount > 99) "99+" else notificationCount.toString(),
-                            color = colors.onAccent,
+                            color = Color.White,
                             fontFamily = LumenMonoFamily,
                             fontSize = 8.5.sp,
-                            fontWeight = FontWeight.Medium
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
+                }
+            }
+
+            if (isSelected) {
+                Box(
+                    modifier = Modifier
+                        .offset(x = 3.dp, y = (-3).dp)
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(colors.accent)
+                        .border(1.5.dp, Color.White, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("✓", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -459,8 +467,8 @@ fun IconTile(
                     TextStyle(
                         shadow = Shadow(
                             color = colors.homeLabelShadow,
-                            offset = Offset(0f, 1.5f),
-                            blurRadius = 6f
+                            offset = Offset(0f, 1.dp.value),
+                            blurRadius = 4f
                         )
                     )
                 } else TextStyle.Default,
@@ -471,13 +479,14 @@ fun IconTile(
 }
 
 /**
- * Folder preview tile sharing the exact same IconShape mask, glass fill,
- * 1dp top specular rim, and 2x2 sculpted mini-icons inside.
+ * One UI 9 Folder preview tile with rounded translucent backing, chosen FolderTint,
+ * and a crisp 3x3 mini-icon preview grid (up to 9 apps).
  */
 @Composable
 fun FolderPreviewTile(
     title: String,
     children: List<FolderChildItem>,
+    folderTint: FolderTint = FolderTint.WHITE,
     iconLoader: IconLoaderPipeline,
     iconShape: IconShape,
     iconScale: Float,
@@ -486,20 +495,26 @@ fun FolderPreviewTile(
     isEditMode: Boolean,
     onHomeSurface: Boolean,
     themedMonochrome: Boolean = false,
+    showIconFrames: Boolean = false,
+    isSelected: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val colors = LumenTheme.colors
     val speed = LocalAnimSpeed.current
     val reducedMotion = LocalReducedMotion.current
     val boxSize = (50.dp * iconScale).coerceIn(38.dp, 64.dp)
-    val miniSize = boxSize * 0.34f
-    val previewApps = children.take(4)
+    val miniSize = boxSize * 0.24f
+    val previewApps = children.take(9)
     val shape = remember(iconShape) { IconShapePath.toComposeShape(iconShape) }
     val scale by animateFloatAsState(
         targetValue = if (isEditMode) 0.95f else 1f,
         animationSpec = LumenMotion.snappy(speed, reducedMotion),
         label = "folderEditScale"
     )
+    val tintColor = remember(folderTint, colors.isDark) {
+        if (colors.isDark && folderTint == FolderTint.WHITE) Color(0xCC2C2C30)
+        else Color(folderTint.swatchArgb).copy(alpha = if (colors.isDark) 0.28f else 0.78f)
+    }
 
     Column(
         modifier = modifier
@@ -511,31 +526,40 @@ fun FolderPreviewTile(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        GlassCard(
-            shape = shape,
-            elevationLevel = LumenElevation.Dock,
+        Box(
             modifier = Modifier
                 .size(boxSize)
+                .shadow(
+                    elevation = 3.dp,
+                    shape = shape,
+                    clip = false,
+                    ambientColor = Color.Black.copy(alpha = 0.14f),
+                    spotColor = Color.Black.copy(alpha = 0.10f)
+                )
+                .clip(shape)
+                .background(tintColor)
                 .then(
-                    if (isEditMode) {
-                        Modifier.border(1.dp, colors.accent.copy(alpha = 0.72f), shape)
-                    } else Modifier
+                    when {
+                        isSelected -> Modifier.border(2.dp, colors.accent, shape)
+                        isEditMode -> Modifier.border(1.dp, colors.accent.copy(alpha = 0.65f), shape)
+                        else -> Modifier
+                    }
                 )
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(6.dp),
+                    .padding(5.dp),
                 verticalArrangement = Arrangement.SpaceEvenly,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                for (row in 0..1) {
+                for (row in 0..2) {
                     Row(
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        for (col in 0..1) {
-                            val idx = row * 2 + col
+                        for (col in 0..2) {
+                            val idx = row * 3 + col
                             val child = previewApps.getOrNull(idx)
                             if (child != null) {
                                 AppIconImage(
@@ -548,6 +572,7 @@ fun FolderPreviewTile(
                                     isSuspended = false,
                                     isWorkProfile = false,
                                     themedMonochrome = themedMonochrome,
+                                    showIconFrames = showIconFrames,
                                     size = miniSize,
                                     contentDescription = child.label
                                 )
@@ -574,8 +599,8 @@ fun FolderPreviewTile(
                     TextStyle(
                         shadow = Shadow(
                             color = colors.homeLabelShadow,
-                            offset = Offset(0f, 1.5f),
-                            blurRadius = 6f
+                            offset = Offset(0f, 1f),
+                            blurRadius = 4f
                         )
                     )
                 } else TextStyle.Default,

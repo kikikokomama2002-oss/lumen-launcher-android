@@ -5,6 +5,7 @@ import android.graphics.Rect
 import android.os.Build
 import android.view.View
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -36,6 +37,8 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
@@ -65,7 +68,8 @@ import androidx.compose.ui.unit.sp
 import com.lumen.launcher.domain.model.AppCategory
 import com.lumen.launcher.domain.model.AppEntry
 import com.lumen.launcher.domain.model.AppShortcutItem
-import com.lumen.launcher.domain.model.DrawerStyle
+import com.lumen.launcher.domain.model.DrawerLayoutMode
+import com.lumen.launcher.domain.model.DrawerSortMode
 import com.lumen.launcher.domain.model.LauncherPreferences
 import com.lumen.launcher.domain.usecase.GroupedSearchResults
 import com.lumen.launcher.domain.usecase.SettingSearchResult
@@ -105,6 +109,7 @@ fun AppDrawerSheet(
     iconLoader: IconLoaderPipeline,
     onSearchQueryChange: (String) -> Unit,
     onSelectCategory: (AppCategory) -> Unit,
+    onToggleSortMode: () -> Unit,
     onLaunchApp: (AppEntry, View?, Rect?) -> Unit,
     onLongPressApp: (AppEntry) -> Unit,
     onAddAppToHome: (AppEntry) -> Unit,
@@ -134,18 +139,33 @@ fun AppDrawerSheet(
         }
     }
 
-    val visibleApps = remember(searchQuery, selectedCategory, searchResults, preferences.drawerStyle) {
-        val base = searchResults.apps
-        if (searchQuery.isNotBlank() || preferences.drawerStyle == DrawerStyle.VERTICAL_GRID || selectedCategory == AppCategory.ALL) {
+    val visibleApps = remember(searchQuery, selectedCategory, searchResults, preferences.drawerSortMode) {
+        val base = if (searchQuery.isNotBlank() || selectedCategory == AppCategory.ALL) {
+            searchResults.apps
+        } else {
+            searchResults.apps.filter { it.category == selectedCategory }
+        }
+        if (searchQuery.isNotBlank()) {
             base
         } else {
-            base.filter { it.category == selectedCategory }
+            when (preferences.drawerSortMode) {
+                DrawerSortMode.ALPHABETICAL -> base.sortedBy { it.displayLabel.lowercase() }
+                DrawerSortMode.MOST_USED -> base.sortedWith(
+                    compareByDescending<AppEntry> { it.lastUsedEpochMs }
+                        .thenBy { it.displayLabel.lowercase() }
+                )
+            }
         }
     }
 
+    val isPagedMode = preferences.drawerLayoutMode == DrawerLayoutMode.HORIZONTAL_PAGES && searchQuery.isBlank()
+    val showScrubber = !isPagedMode &&
+        searchQuery.isBlank() &&
+        preferences.drawerSortMode == DrawerSortMode.ALPHABETICAL &&
+        visibleApps.isNotEmpty()
+
     val recentApps = remember(apps) {
-        val sorted = apps.filter { !it.isHidden }.sortedByDescending { it.lastUsedEpochMs }
-        sorted.take(5)
+        apps.filter { !it.isHidden }.sortedByDescending { it.lastUsedEpochMs }.take(5)
     }
 
     Box(
@@ -157,13 +177,13 @@ fun AppDrawerSheet(
             }
             .background(
                 if (colors.isAmoled) Color.Black.copy(alpha = 0.96f * openFraction)
-                else colors.surfaceElevated.copy(alpha = 0.86f * openFraction)
+                else colors.surfaceElevated.copy(alpha = 0.92f * openFraction)
             )
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Slim drag handle at top of sheet (swipe-down to close; no Close text button)
+            // Slim drag handle at top of sheet (swipe-down to close)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -201,7 +221,7 @@ fun AppDrawerSheet(
                 )
             }
 
-            // Floating glass search pill
+            // One UI Finder search pill
             GlassCard(
                 shape = LumenShapes.Dock,
                 dense = true,
@@ -222,7 +242,7 @@ fun AppDrawerSheet(
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                         if (searchQuery.isEmpty()) {
                             Text(
-                                text = "Search apps, shortcuts, settings…",
+                                text = "Finder · Search apps, shortcuts, settings",
                                 color = colors.onSurfaceMuted,
                                 fontSize = 14.sp,
                                 maxLines = 1,
@@ -254,11 +274,30 @@ fun AppDrawerSheet(
                                 .clickable { onSearchQueryChange("") }
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .clip(LumenShapes.Chip)
+                                .background(colors.onSurface.copy(alpha = 0.06f))
+                                .clickable {
+                                    HapticController.perform(view, LumenHaptic.TAP)
+                                    onToggleSortMode()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = preferences.drawerSortMode.label,
+                                color = colors.onSurface,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
 
-            // Evenly sized category chips (All, Connect, Media, Work, Tools)
+            // Evenly sized category chips
             if (searchQuery.isBlank()) {
                 Row(
                     modifier = Modifier
@@ -273,7 +312,6 @@ fun AppDrawerSheet(
                                 .weight(1f)
                                 .clip(LumenShapes.Chip)
                                 .background(if (selected) colors.accent else colors.glassSurface)
-                                .border(0.75.dp, colors.hairlineStroke, LumenShapes.Chip)
                                 .clickable {
                                     HapticController.perform(view, LumenHaptic.TAP)
                                     onSelectCategory(cat)
@@ -293,37 +331,36 @@ fun AppDrawerSheet(
                 }
             }
 
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(preferences.gridColumns.coerceIn(4, 5)),
-                    state = gridState,
-                    contentPadding = PaddingValues(start = 16.dp, end = 34.dp, top = 8.dp, bottom = 36.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    if (searchQuery.isBlank() && recentApps.isNotEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Column(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-                                Text(
-                                    text = "Recent apps",
-                                    color = colors.onSurfaceMuted,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
-                                )
-                                GlassCard(
-                                    shape = LumenShapes.Card,
-                                    elevationLevel = LumenElevation.Card,
-                                    modifier = Modifier.fillMaxWidth()
+            if (isPagedMode) {
+                val cols = preferences.drawerGridColumns.coerceIn(4, 5)
+                val rows = preferences.drawerGridRows.coerceIn(5, 6)
+                val pageCapacity = cols * rows
+                val pages = remember(visibleApps, pageCapacity) {
+                    visibleApps.chunked(pageCapacity).ifEmpty { listOf(emptyList()) }
+                }
+                val pagerState = rememberPagerState(pageCount = { pages.size })
+
+                Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.weight(1f).fillMaxWidth()
+                    ) { pageIdx ->
+                        val pageApps = pages[pageIdx]
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            for (r in 0 until rows) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().weight(1f),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 12.dp, horizontal = 8.dp),
-                                        horizontalArrangement = Arrangement.SpaceEvenly
-                                    ) {
-                                        recentApps.forEach { app ->
+                                    for (c in 0 until cols) {
+                                        val app = pageApps.getOrNull(r * cols + c)
+                                        if (app != null) {
                                             var bounds by remember { mutableStateOf<Rect?>(null) }
                                             Box(
                                                 modifier = Modifier
@@ -337,7 +374,8 @@ fun AppDrawerSheet(
                                                         onLongClick = {
                                                             HapticController.perform(view, LumenHaptic.PICKUP)
                                                             onLongPressApp(app)
-                                                        }
+                                                        },
+                                                        onDoubleClick = { onAddAppToHome(app) }
                                                     ),
                                                 contentAlignment = Alignment.Center
                                             ) {
@@ -347,7 +385,7 @@ fun AppDrawerSheet(
                                                     userSerial = app.userSerial,
                                                     iconLoader = iconLoader,
                                                     iconShape = preferences.iconShape,
-                                                    iconScale = preferences.iconScale * 0.88f,
+                                                    iconScale = preferences.iconScale,
                                                     iconPackPackage = preferences.iconPackPackage,
                                                     customIconUri = app.customIconUri,
                                                     isSuspended = app.isSuspended,
@@ -360,9 +398,12 @@ fun AppDrawerSheet(
                                                     isEditMode = false,
                                                     isDragged = false,
                                                     onHomeSurface = false,
-                                                    themedMonochrome = preferences.themedMonochromeIcons
+                                                    themedMonochrome = preferences.themedMonochromeIcons,
+                                                    showIconFrames = preferences.showIconFrames
                                                 )
                                             }
+                                        } else {
+                                            Spacer(Modifier.weight(1f))
                                         }
                                     }
                                 }
@@ -370,251 +411,364 @@ fun AppDrawerSheet(
                         }
                     }
 
-                    if (searchQuery.isNotBlank() && searchResults.shortcuts.isNotEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    text = "Shortcuts",
-                                    color = colors.onSurfaceMuted,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 4.dp)
-                                )
-                                searchResults.shortcuts.forEach { (owner, sc) ->
-                                    GlassCard(
-                                        shape = LumenShapes.Control,
-                                        elevationLevel = LumenElevation.Card,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { onLaunchShortcut(sc, view, null) }
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                        ) {
-                                            AppIconImage(
-                                                componentName = ComponentName(owner.packageName, owner.className),
-                                                userSerial = owner.userSerial,
-                                                iconLoader = iconLoader,
-                                                iconShape = preferences.iconShape,
-                                                iconPackPackage = preferences.iconPackPackage,
-                                                customIconUri = owner.customIconUri,
-                                                isSuspended = owner.isSuspended,
-                                                isWorkProfile = owner.isWorkProfile,
-                                                themedMonochrome = preferences.themedMonochromeIcons,
-                                                size = 32.dp,
-                                                contentDescription = owner.displayLabel
-                                            )
-                                            Column {
-                                                Text(sc.shortLabel, color = colors.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                                Text(owner.displayLabel, color = colors.onSurfaceMuted, fontSize = 12.sp)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (searchQuery.isNotBlank() && searchResults.settings.isNotEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    text = "Launcher Settings",
-                                    color = colors.onSurfaceMuted,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 4.dp)
-                                )
-                                searchResults.settings.forEach { setting ->
-                                    GlassCard(
-                                        shape = LumenShapes.Control,
-                                        elevationLevel = LumenElevation.Card,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { onOpenSettingResult(setting) }
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth().padding(12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Column {
-                                                Text(setting.title, color = colors.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                                Text(setting.subtitle, color = colors.onSurfaceMuted, fontSize = 12.sp)
-                                            }
-                                            LumenVectors.ChevronRight(colors.onSurfaceMuted, 16.dp)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (visibleApps.isEmpty() && searchResults.shortcuts.isEmpty() && searchResults.settings.isEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            GlassCard(
-                                shape = LumenShapes.Card,
-                                elevationLevel = LumenElevation.Card,
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth().padding(24.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text("No matching apps or shortcuts", color = colors.onSurface, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                    Text("Try another name or Pinyin initials", color = colors.onSurfaceMuted, fontSize = 12.sp)
-                                }
-                            }
-                        }
-                    }
-
-                    itemsIndexed(visibleApps, key = { _, it -> it.componentKey }) { idx, app ->
-                        var bounds by remember { mutableStateOf<Rect?>(null) }
-                        val staggerOffset = ((1f - openFraction) * (idx % 10) * 6f)
-                        Box(
-                            modifier = Modifier
-                                .graphicsLayer {
-                                    translationY = staggerOffset
-                                }
-                                .onGloballyPositioned { coords ->
-                                    val b = coords.boundsInWindow()
-                                    bounds = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
-                                }
-                                .combinedClickable(
-                                    onClick = { onLaunchApp(app, view, bounds) },
-                                    onLongClick = {
-                                        HapticController.perform(view, LumenHaptic.PICKUP)
-                                        onLongPressApp(app)
-                                    },
-                                    onDoubleClick = { onAddAppToHome(app) }
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            IconTile(
-                                label = app.displayLabel,
-                                componentName = ComponentName(app.packageName, app.className),
-                                userSerial = app.userSerial,
-                                iconLoader = iconLoader,
-                                iconShape = preferences.iconShape,
-                                iconScale = preferences.iconScale,
-                                iconPackPackage = preferences.iconPackPackage,
-                                customIconUri = app.customIconUri,
-                                isSuspended = app.isSuspended,
-                                isWorkProfile = app.isWorkProfile,
-                                showLabel = preferences.showDrawerLabels,
-                                notificationCount = app.notificationCount,
-                                showBadges = preferences.showNotificationBadges,
-                                showBadgeCount = preferences.showBadgeCounts,
-                                isPlaceholder = false,
-                                isEditMode = false,
-                                isDragged = false,
-                                onHomeSurface = false,
-                                themedMonochrome = preferences.themedMonochromeIcons
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 16.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        repeat(pages.size) { idx ->
+                            val active = idx == pagerState.currentPage
+                            val dotW by animateDpAsState(
+                                targetValue = if (active) 18.dp else 6.dp,
+                                animationSpec = LumenMotion.snappy(speed, reducedMotion),
+                                label = "drawerDot_$idx"
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .padding(horizontal = 4.dp)
+                                    .size(dotW, 6.dp)
+                                    .clip(CircleShape)
+                                    .background(if (active) colors.accent else colors.onSurfaceMuted.copy(alpha = 0.3f))
                             )
                         }
                     }
                 }
-
-                // Full 27-item A-Z + # alphabetical scrubber evenly filling available height
-                if (searchQuery.isBlank() && visibleApps.isNotEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(end = 4.dp, top = 8.dp, bottom = 24.dp)
-                            .width(24.dp)
-                            .fillMaxHeight()
-                            .onGloballyPositioned { coords ->
-                                val b = coords.boundsInWindow()
-                                scrubberBounds = Rect(b.left.toInt() - 12, b.top.toInt(), b.right.toInt(), b.bottom.toInt())
-                            }
-                            .pointerInput(visibleApps) {
-                                detectVerticalDragGestures(
-                                    onDragStart = { offset ->
-                                        val idx = ((offset.y / size.height) * ALPHABET.size).toInt().coerceIn(0, ALPHABET.lastIndex)
-                                        val letter = ALPHABET[idx]
-                                        if (letter != activeLetter) {
-                                            activeLetter = letter
-                                            HapticController.perform(view, LumenHaptic.TICK)
-                                            val target = findAppIndexForLetter(visibleApps, letter)
-                                            if (target >= 0) scope.launch { gridState.scrollToItem(target) }
-                                        }
-                                    },
-                                    onVerticalDrag = { change, _ ->
-                                        change.consume()
-                                        val idx = ((change.position.y / size.height) * ALPHABET.size).toInt().coerceIn(0, ALPHABET.lastIndex)
-                                        val letter = ALPHABET[idx]
-                                        if (letter != activeLetter) {
-                                            activeLetter = letter
-                                            HapticController.perform(view, LumenHaptic.TICK)
-                                            val target = findAppIndexForLetter(visibleApps, letter)
-                                            if (target >= 0) scope.launch { gridState.scrollToItem(target) }
-                                        }
-                                    },
-                                    onDragEnd = { activeLetter = null },
-                                    onDragCancel = { activeLetter = null }
-                                )
-                            },
-                        contentAlignment = Alignment.Center
+            } else {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(preferences.drawerGridColumns.coerceIn(4, 5)),
+                        state = gridState,
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = if (showScrubber) 34.dp else 16.dp,
+                            top = 8.dp,
+                            bottom = 36.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxSize()
                     ) {
-                        Column(
-                            modifier = Modifier.fillMaxHeight(),
-                            verticalArrangement = Arrangement.SpaceEvenly,
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            ALPHABET.forEach { letter ->
-                                val isActive = activeLetter == letter
-                                val letterScale by animateFloatAsState(
-                                    targetValue = if (isActive) 1.38f else 1f,
-                                    animationSpec = LumenMotion.snappy(speed, reducedMotion),
-                                    label = "scrubberLetterScale"
-                                )
-                                Text(
-                                    text = letter,
-                                    color = if (isActive) colors.accent else colors.onSurfaceMuted.copy(alpha = 0.72f),
-                                    fontSize = 9.sp,
-                                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                                    modifier = Modifier
-                                        .graphicsLayer {
-                                            scaleX = letterScale
-                                            scaleY = letterScale
-                                        }
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null
+                        if (searchQuery.isBlank() && recentApps.isNotEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                Column(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+                                    Text(
+                                        text = "Recent apps",
+                                        color = colors.onSurfaceMuted,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                                    )
+                                    GlassCard(
+                                        shape = LumenShapes.Card,
+                                        elevationLevel = LumenElevation.Card,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 12.dp, horizontal = 8.dp),
+                                            horizontalArrangement = Arrangement.SpaceEvenly
                                         ) {
-                                            activeLetter = letter
-                                            HapticController.perform(view, LumenHaptic.TICK)
-                                            val target = findAppIndexForLetter(visibleApps, letter)
-                                            if (target >= 0) scope.launch { gridState.scrollToItem(target) }
+                                            recentApps.forEach { app ->
+                                                var bounds by remember { mutableStateOf<Rect?>(null) }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .onGloballyPositioned { coords ->
+                                                            val b = coords.boundsInWindow()
+                                                            bounds = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
+                                                        }
+                                                        .combinedClickable(
+                                                            onClick = { onLaunchApp(app, view, bounds) },
+                                                            onLongClick = {
+                                                                HapticController.perform(view, LumenHaptic.PICKUP)
+                                                                onLongPressApp(app)
+                                                            }
+                                                        ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    IconTile(
+                                                        label = app.displayLabel,
+                                                        componentName = ComponentName(app.packageName, app.className),
+                                                        userSerial = app.userSerial,
+                                                        iconLoader = iconLoader,
+                                                        iconShape = preferences.iconShape,
+                                                        iconScale = preferences.iconScale * 0.88f,
+                                                        iconPackPackage = preferences.iconPackPackage,
+                                                        customIconUri = app.customIconUri,
+                                                        isSuspended = app.isSuspended,
+                                                        isWorkProfile = app.isWorkProfile,
+                                                        showLabel = preferences.showDrawerLabels,
+                                                        notificationCount = app.notificationCount,
+                                                        showBadges = preferences.showNotificationBadges,
+                                                        showBadgeCount = preferences.showBadgeCounts,
+                                                        isPlaceholder = false,
+                                                        isEditMode = false,
+                                                        isDragged = false,
+                                                        onHomeSurface = false,
+                                                        themedMonochrome = preferences.themedMonochromeIcons,
+                                                        showIconFrames = preferences.showIconFrames
+                                                    )
+                                                }
+                                            }
                                         }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (searchQuery.isNotBlank() && searchResults.shortcuts.isNotEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = "Shortcuts",
+                                        color = colors.onSurfaceMuted,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 4.dp)
+                                    )
+                                    searchResults.shortcuts.forEach { (owner, sc) ->
+                                        GlassCard(
+                                            shape = LumenShapes.Control,
+                                            elevationLevel = LumenElevation.Card,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { onLaunchShortcut(sc, view, null) }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                AppIconImage(
+                                                    componentName = ComponentName(owner.packageName, owner.className),
+                                                    userSerial = owner.userSerial,
+                                                    iconLoader = iconLoader,
+                                                    iconShape = preferences.iconShape,
+                                                    iconPackPackage = preferences.iconPackPackage,
+                                                    customIconUri = owner.customIconUri,
+                                                    isSuspended = owner.isSuspended,
+                                                    isWorkProfile = owner.isWorkProfile,
+                                                    themedMonochrome = preferences.themedMonochromeIcons,
+                                                    showIconFrames = preferences.showIconFrames,
+                                                    size = 32.dp,
+                                                    contentDescription = owner.displayLabel
+                                                )
+                                                Column {
+                                                    Text(sc.shortLabel, color = colors.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                                    Text(owner.displayLabel, color = colors.onSurfaceMuted, fontSize = 12.sp)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (searchQuery.isNotBlank() && searchResults.settings.isNotEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = "Home screen settings",
+                                        color = colors.onSurfaceMuted,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 4.dp)
+                                    )
+                                    searchResults.settings.forEach { setting ->
+                                        GlassCard(
+                                            shape = LumenShapes.Control,
+                                            elevationLevel = LumenElevation.Card,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { onOpenSettingResult(setting) }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column {
+                                                    Text(setting.title, color = colors.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                                    Text(setting.subtitle, color = colors.onSurfaceMuted, fontSize = 12.sp)
+                                                }
+                                                LumenVectors.ChevronRight(colors.onSurfaceMuted, 16.dp)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (visibleApps.isEmpty() && searchResults.shortcuts.isEmpty() && searchResults.settings.isEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                GlassCard(
+                                    shape = LumenShapes.Card,
+                                    elevationLevel = LumenElevation.Card,
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text("No matching apps or shortcuts", color = colors.onSurface, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                        Text("Try another name or Pinyin initials", color = colors.onSurfaceMuted, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+
+                        itemsIndexed(visibleApps, key = { _, it -> it.componentKey }) { idx, app ->
+                            var bounds by remember { mutableStateOf<Rect?>(null) }
+                            val staggerOffset = ((1f - openFraction) * (idx % 10) * 6f)
+                            Box(
+                                modifier = Modifier
+                                    .graphicsLayer {
+                                        translationY = staggerOffset
+                                    }
+                                    .onGloballyPositioned { coords ->
+                                        val b = coords.boundsInWindow()
+                                        bounds = Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
+                                    }
+                                    .combinedClickable(
+                                        onClick = { onLaunchApp(app, view, bounds) },
+                                        onLongClick = {
+                                            HapticController.perform(view, LumenHaptic.PICKUP)
+                                            onLongPressApp(app)
+                                        },
+                                        onDoubleClick = { onAddAppToHome(app) }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                IconTile(
+                                    label = app.displayLabel,
+                                    componentName = ComponentName(app.packageName, app.className),
+                                    userSerial = app.userSerial,
+                                    iconLoader = iconLoader,
+                                    iconShape = preferences.iconShape,
+                                    iconScale = preferences.iconScale,
+                                    iconPackPackage = preferences.iconPackPackage,
+                                    customIconUri = app.customIconUri,
+                                    isSuspended = app.isSuspended,
+                                    isWorkProfile = app.isWorkProfile,
+                                    showLabel = preferences.showDrawerLabels,
+                                    notificationCount = app.notificationCount,
+                                    showBadges = preferences.showNotificationBadges,
+                                    showBadgeCount = preferences.showBadgeCounts,
+                                    isPlaceholder = false,
+                                    isEditMode = false,
+                                    isDragged = false,
+                                    onHomeSurface = false,
+                                    themedMonochrome = preferences.themedMonochromeIcons,
+                                    showIconFrames = preferences.showIconFrames
                                 )
                             }
                         }
                     }
 
-                    if (activeLetter != null) {
+                    if (showScrubber) {
                         Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 4.dp, top = 8.dp, bottom = 24.dp)
+                                .width(24.dp)
+                                .fillMaxHeight()
+                                .onGloballyPositioned { coords ->
+                                    val b = coords.boundsInWindow()
+                                    scrubberBounds = Rect(b.left.toInt() - 12, b.top.toInt(), b.right.toInt(), b.bottom.toInt())
+                                }
+                                .pointerInput(visibleApps) {
+                                    detectVerticalDragGestures(
+                                        onDragStart = { offset ->
+                                            val idx = ((offset.y / size.height) * ALPHABET.size).toInt().coerceIn(0, ALPHABET.lastIndex)
+                                            val letter = ALPHABET[idx]
+                                            if (letter != activeLetter) {
+                                                activeLetter = letter
+                                                HapticController.perform(view, LumenHaptic.TICK)
+                                                val target = findAppIndexForLetter(visibleApps, letter)
+                                                if (target >= 0) scope.launch { gridState.scrollToItem(target) }
+                                            }
+                                        },
+                                        onVerticalDrag = { change, _ ->
+                                            change.consume()
+                                            val idx = ((change.position.y / size.height) * ALPHABET.size).toInt().coerceIn(0, ALPHABET.lastIndex)
+                                            val letter = ALPHABET[idx]
+                                            if (letter != activeLetter) {
+                                                activeLetter = letter
+                                                HapticController.perform(view, LumenHaptic.TICK)
+                                                val target = findAppIndexForLetter(visibleApps, letter)
+                                                if (target >= 0) scope.launch { gridState.scrollToItem(target) }
+                                            }
+                                        },
+                                        onDragEnd = { activeLetter = null },
+                                        onDragCancel = { activeLetter = null }
+                                    )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxHeight(),
+                                verticalArrangement = Arrangement.SpaceEvenly,
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                ALPHABET.forEach { letter ->
+                                    val isActive = activeLetter == letter
+                                    val letterScale by animateFloatAsState(
+                                        targetValue = if (isActive) 1.38f else 1f,
+                                        animationSpec = LumenMotion.snappy(speed, reducedMotion),
+                                        label = "scrubberLetterScale"
+                                    )
+                                    Text(
+                                        text = letter,
+                                        color = if (isActive) colors.accent else colors.onSurfaceMuted.copy(alpha = 0.72f),
+                                        fontSize = 9.sp,
+                                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                        modifier = Modifier
+                                            .graphicsLayer {
+                                                scaleX = letterScale
+                                                scaleY = letterScale
+                                            }
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null
+                                            ) {
+                                                activeLetter = letter
+                                                HapticController.perform(view, LumenHaptic.TICK)
+                                                val target = findAppIndexForLetter(visibleApps, letter)
+                                                if (target >= 0) scope.launch { gridState.scrollToItem(target) }
+                                            }
+                                    )
+                                }
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = activeLetter != null,
+                            enter = scaleIn(LumenMotion.snappy(speed, reducedMotion), initialScale = 0.7f) +
+                                fadeIn(LumenMotion.snappy(speed, reducedMotion)),
+                            exit = scaleOut(LumenMotion.snappy(speed, reducedMotion), targetScale = 0.75f) +
+                                fadeOut(LumenMotion.snappy(speed, reducedMotion)),
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
                                 .padding(end = 42.dp)
                         ) {
                             GlassCard(
-                            shape = CircleShape,
-                            dense = true,
-                            elevationLevel = LumenElevation.Dialog,
-                            modifier = Modifier.size(64.dp)
-                        ) {
-                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = activeLetter.orEmpty(),
-                                    color = colors.accent,
-                                    fontSize = 26.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                                shape = CircleShape,
+                                dense = true,
+                                elevationLevel = LumenElevation.Dialog,
+                                modifier = Modifier.size(64.dp)
+                            ) {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = activeLetter.orEmpty(),
+                                        color = colors.accent,
+                                        fontSize = 26.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }

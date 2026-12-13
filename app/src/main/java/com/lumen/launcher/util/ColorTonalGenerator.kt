@@ -117,7 +117,6 @@ object ColorTonalGenerator {
         bottomLuminance: Float
     ): LumenDynamicPalette {
         val avgLum = (topLuminance + bottomLuminance) * 0.5f
-
         return LumenDynamicPalette(
             primaryScale = generateTonalScale(primarySeed, 0.72f),
             secondaryScale = generateTonalScale(secondarySeed, 0.52f),
@@ -129,16 +128,15 @@ object ColorTonalGenerator {
     }
 
     val DefaultLightFallback = buildPalette(
-        primarySeed = Color(0xFF4B6D9B).toArgb(),
-        secondarySeed = Color(0xFF7587A3).toArgb(),
-        neutralSeed = Color(0xFF8C97A8).toArgb(),
-        topLuminance = 0.68f,
-        bottomLuminance = 0.34f
+        primarySeed = Color(0xFF1E6EE8).toArgb(),
+        secondarySeed = Color(0xFF5A95EC).toArgb(),
+        neutralSeed = Color(0xFFF4F6FA).toArgb(),
+        topLuminance = 0.78f,
+        bottomLuminance = 0.62f
     )
 }
 
 object ContrastValidator {
-
     fun contrastRatio(foreground: Color, background: Color): Float {
         val l1 = foreground.luminance() + 0.05f
         val l2 = background.luminance() + 0.05f

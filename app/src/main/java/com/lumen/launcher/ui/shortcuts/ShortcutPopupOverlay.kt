@@ -59,12 +59,16 @@ fun ShortcutPopupOverlay(
     shortcuts: List<AppShortcutItem>,
     homeItemId: String?,
     onLaunchShortcut: (AppShortcutItem, View?, Rect?) -> Unit,
+    onAddToHome: (AppEntry) -> Unit,
     onAppInfo: (AppEntry) -> Unit,
     onUninstall: (AppEntry) -> Unit,
     onToggleHide: (AppEntry) -> Unit,
     onToggleLock: (AppEntry) -> Unit,
     onRenameApp: (AppEntry, String) -> Unit,
+    onPickCustomIcon: (AppEntry) -> Unit,
+    onResetCustomIcon: (AppEntry) -> Unit,
     onRemoveFromHome: (String) -> Unit,
+    onSelectItem: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val speed = LocalAnimSpeed.current
@@ -138,12 +142,33 @@ fun ShortcutPopupOverlay(
                             .background(colors.hairlineStroke)
                     )
 
+                    if (homeItemId == null) {
+                        PopupRow("Add to Home") {
+                            onDismiss()
+                            onAddToHome(currentApp)
+                        }
+                    } else {
+                        PopupRow("Select") {
+                            onDismiss()
+                            onSelectItem(homeItemId)
+                        }
+                    }
                     PopupRow("App info") {
                         onDismiss()
                         onAppInfo(currentApp)
                     }
                     PopupRow("Edit label") {
                         showEditDialog = true
+                    }
+                    PopupRow("Edit icon") {
+                        onDismiss()
+                        onPickCustomIcon(currentApp)
+                    }
+                    if (!currentApp.customIconUri.isNullOrBlank()) {
+                        PopupRow("Reset custom icon") {
+                            onDismiss()
+                            onResetCustomIcon(currentApp)
+                        }
                     }
                     PopupRow(if (currentApp.isHidden) "Unhide app" else "Hide from drawer") {
                         onToggleHide(currentApp)

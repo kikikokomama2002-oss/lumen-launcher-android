@@ -47,19 +47,34 @@ object GridPlacementEngine {
         preferredPage: Int = 0,
         reservedTopRowsOnPage0: Int = 2
     ): GridCell {
+        require(columns > 0) { "Grid columns must be positive" }
+        require(rows > 0) { "Grid rows must be positive" }
+        require(spanX in 1..columns) { "Widget width exceeds grid bounds" }
+        require(spanY in 1..rows) { "Widget height exceeds grid bounds" }
+
         var page = preferredPage.coerceAtLeast(0)
-        while (page < 16) {
-            val startY = if (page == 0) reservedTopRowsOnPage0.coerceAtMost(rows - 1) else 0
-            for (y in startY..(rows - spanY)) {
-                for (x in 0..(columns - spanX)) {
-                    if (!isCellOccupied(items, page, x, y, spanX, spanY)) {
-                        return GridCell(page, x, y)
+
+        while (true) {
+            val firstY = if (page == 0) {
+                reservedTopRowsOnPage0.coerceAtLeast(0)
+            } else {
+                0
+            }
+            val lastY = rows - spanY
+
+            if (firstY <= lastY) {
+                for (y in firstY..lastY) {
+                    for (x in 0..(columns - spanX)) {
+                        if (!isCellOccupied(items, page, x, y, spanX, spanY)) {
+                            return GridCell(page, x, y)
+                        }
                     }
                 }
             }
+
+            check(page < Int.MAX_VALUE) { "No available home page index" }
             page++
         }
-        return GridCell(preferredPage + 1, 0, 0)
     }
 
     fun findNearestFreeCell(
@@ -73,6 +88,9 @@ object GridPlacementEngine {
         spanY: Int = 1,
         excludeId: String? = null
     ): GridCell? {
+        if (columns <= 0 || rows <= 0) return null
+        if (spanX !in 1..columns || spanY !in 1..rows) return null
+
         var bestCell: GridCell? = null
         var bestDist = Int.MAX_VALUE
         for (y in 0..(rows - spanY)) {
@@ -104,8 +122,12 @@ object GridPlacementEngine {
         allowFolderMerge: Boolean = true
     ): List<HomeItem> {
         val dragged = items.find { it.id == draggedId } ?: return items
-        val clampedX = targetX.coerceIn(0, (columns - dragged.spanX).coerceAtLeast(0))
-        val clampedY = targetY.coerceIn(0, (rows - dragged.spanY).coerceAtLeast(0))
+        if (columns <= 0 || rows <= 0) return items
+        if (dragged.spanX !in 1..columns || dragged.spanY !in 1..rows) return items
+        if (targetPage < 0) return items
+
+        val clampedX = targetX.coerceIn(0, columns - dragged.spanX)
+        val clampedY = targetY.coerceIn(0, rows - dragged.spanY)
 
         // Check direct 1x1 overlap for folder creation/merge
         if (allowFolderMerge && dragged is HomeItem.App) {
@@ -218,15 +240,30 @@ object GridPlacementEngine {
         rows: Int
     ): List<HomeItem> {
         val widget = items.find { it.id == widgetId } as? HomeItem.Widget ?: return items
-        val clampedSpanX = newSpanX.coerceIn(1, columns - widget.cellX)
-        val clampedSpanY = newSpanY.coerceIn(1, rows - widget.cellY)
+
+        if (columns <= 0 || rows <= 0) return items
+        if (widget.cellX !in 0 until columns || widget.cellY !in 0 until rows) return items
+        if (newSpanX <= 0 || newSpanY <= 0) return items
+
+        val maxSpanX = columns - widget.cellX
+        val maxSpanY = rows - widget.cellY
+        if (maxSpanX <= 0 || maxSpanY <= 0) return items
+
+        val clampedSpanX = newSpanX.coerceIn(1, maxSpanX)
+        val clampedSpanY = newSpanY.coerceIn(1, maxSpanY)
+
         val conflict = isCellOccupied(
             items, widget.pageIndex, widget.cellX, widget.cellY,
             clampedSpanX, clampedSpanY, excludeId = widgetId
         )
         if (conflict) return items
+
         return items.map {
-            if (it.id == widgetId) widget.copy(spanX = clampedSpanX, spanY = clampedSpanY) else it
+            if (it.id == widgetId) {
+                widget.copy(spanX = clampedSpanX, spanY = clampedSpanY)
+            } else {
+                it
+            }
         }
     }
 
@@ -291,6 +328,68 @@ object GridPlacementEngine {
         return items.filterNot { it.id == dragged.id }.map {
             if (it.id == folder.id) folder.copy(children = folder.children + newChild) else it
         }
+    }
+
+    fun reorderPage(items: List<HomeItem>, fromPage: Int, toPage: Int): List<HomeItem> {
+        if (fromPage == toPage || fromPage < 0 || toPage < 0) return items
+        return items.map { item ->
+            if (item.inDock) return@map item
+            val nextPage = when {
+                item.pageIndex == fromPage -> toPage
+                fromPage < toPage && item.pageIndex in (fromPage + 1)..toPage -> item.pageIndex - 1
+                fromPage > toPage && item.pageIndex in toPage until fromPage -> item.pageIndex + 1
+                else -> item.pageIndex
+            }
+            if (nextPage == item.pageIndex) item else moveToPage(item, nextPage)
+        }
+    }
+
+    fun deletePage(items: List<HomeItem>, pageToDelete: Int): List<HomeItem> {
+        if (pageToDelete < 0) return items
+        return items.mapNotNull { item ->
+            if (item.inDock) return@mapNotNull item
+            when {
+                item.pageIndex == pageToDelete -> null
+                item.pageIndex > pageToDelete -> moveToPage(item, item.pageIndex - 1)
+                else -> item
+            }
+        }
+    }
+
+    fun groupItemsIntoFolder(items: List<HomeItem>, selectedIds: Set<String>): List<HomeItem> {
+        if (selectedIds.size < 2) return items
+        val selectedApps = items.filter { it.id in selectedIds && it is HomeItem.App }.filterIsInstance<HomeItem.App>()
+        if (selectedApps.size < 2) return items
+        val anchor = selectedApps.first()
+        val folder = HomeItem.Folder(
+            id = "folder_${UUID.randomUUID()}",
+            pageIndex = anchor.pageIndex,
+            cellX = anchor.cellX,
+            cellY = anchor.cellY,
+            inDock = anchor.inDock,
+            dockIndex = anchor.dockIndex,
+            title = "Folder",
+            children = selectedApps.mapIndexed { idx, app ->
+                FolderChildItem(
+                    id = app.id,
+                    componentKey = app.componentKey,
+                    packageName = app.packageName,
+                    className = app.className,
+                    userSerial = app.userSerial,
+                    label = app.fallbackLabel,
+                    orderIndex = idx
+                )
+            }
+        )
+        val consumedIds = selectedApps.map { it.id }.toSet()
+        return items.filterNot { it.id in consumedIds } + folder
+    }
+
+    private fun moveToPage(item: HomeItem, page: Int): HomeItem = when (item) {
+        is HomeItem.App -> item.copy(pageIndex = page)
+        is HomeItem.Folder -> item.copy(pageIndex = page)
+        is HomeItem.Widget -> item.copy(pageIndex = page)
+        is HomeItem.PinnedShortcut -> item.copy(pageIndex = page)
     }
 
     private fun moveToGridPosition(item: HomeItem, page: Int, x: Int, y: Int): HomeItem = when (item) {

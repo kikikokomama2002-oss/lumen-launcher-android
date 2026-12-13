@@ -49,9 +49,9 @@ val LumenSansFamily = FontFamily(
 )
 
 val LumenDisplayFamily = FontFamily(
-    GoogleFontImpl(googleFont = outfitFont, fontProvider = fontProvider, weight = FontWeight.Light),
-    GoogleFontImpl(googleFont = outfitFont, fontProvider = fontProvider, weight = FontWeight.Normal),
-    GoogleFontImpl(googleFont = outfitFont, fontProvider = fontProvider, weight = FontWeight.SemiBold)
+    GoogleFontImpl(googleFont = plusJakartaFont, fontProvider = fontProvider, weight = FontWeight.Light),
+    GoogleFontImpl(googleFont = plusJakartaFont, fontProvider = fontProvider, weight = FontWeight.Normal),
+    GoogleFontImpl(googleFont = plusJakartaFont, fontProvider = fontProvider, weight = FontWeight.SemiBold)
 )
 
 val LumenMonoFamily = FontFamily(
@@ -63,19 +63,19 @@ val LumenMonoFamily = FontFamily(
  * Strict 4-level elevation hierarchy used across every Lumen surface.
  */
 enum class LumenElevation(val keyShadow: Dp, val ambientShadow: Dp) {
-    Dock(keyShadow = 4.dp, ambientShadow = 14.dp),
-    Card(keyShadow = 3.dp, ambientShadow = 12.dp),
-    Sheet(keyShadow = 8.dp, ambientShadow = 24.dp),
-    Dialog(keyShadow = 12.dp, ambientShadow = 30.dp)
+    Dock(keyShadow = 2.dp, ambientShadow = 10.dp),
+    Card(keyShadow = 2.dp, ambientShadow = 8.dp),
+    Sheet(keyShadow = 6.dp, ambientShadow = 20.dp),
+    Dialog(keyShadow = 10.dp, ambientShadow = 26.dp)
 }
 
 /**
- * Single continuous corner-radius family (8dp grid siblings).
+ * Single continuous corner-radius family (One UI 9 soft continuous curves).
  */
 object LumenRadius {
-    val Chip = 14.dp
-    val Control = 16.dp
-    val Card = 24.dp
+    val Chip = 16.dp
+    val Control = 18.dp
+    val Card = 26.dp
     val Dock = 28.dp
     val Sheet = 32.dp
 }
@@ -117,16 +117,16 @@ object LumenMotion {
     fun <T> snappy(speed: Float, reducedMotion: Boolean): FiniteAnimationSpec<T> {
         if (reducedMotion) return tween(110)
         return spring(
-            dampingRatio = 0.72f,
-            stiffness = (520f * speed).coerceIn(200f, 1200f)
+            dampingRatio = 0.78f,
+            stiffness = (500f * speed).coerceIn(200f, 1200f)
         )
     }
 
     fun <T> fluid(speed: Float, reducedMotion: Boolean): FiniteAnimationSpec<T> {
         if (reducedMotion) return tween(120)
         return spring(
-            dampingRatio = 0.82f,
-            stiffness = (340f * speed).coerceIn(140f, 900f)
+            dampingRatio = 0.85f,
+            stiffness = (320f * speed).coerceIn(140f, 900f)
         )
     }
 
@@ -142,10 +142,10 @@ object LumenMotion {
 val LocalLumenColors = compositionLocalOf {
     buildLumenColors(
         palette = ColorTonalGenerator.DefaultLightFallback,
-        themeMode = ThemeMode.DARK,
+        themeMode = ThemeMode.LIGHT,
         accentSource = AccentSource.WALLPAPER,
-        customAccentArgb = 0xFF4B6D9B.toInt(),
-        systemDark = true
+        customAccentArgb = 0xFF1E6EE8.toInt(),
+        systemDark = false
     )
 }
 
@@ -179,50 +179,48 @@ fun buildLumenColors(
     val onAccent = if (useDark) accentScale.tone10 else Color.White
 
     val glassSurface = when {
-        isAmoled -> Color(0xCC000000)
-        useDark -> palette.surfaceScale.tone10.copy(alpha = 0.68f)
-        else -> palette.surfaceScale.tone95.copy(alpha = 0.72f)
+        isAmoled -> Color(0xD8000000)
+        useDark -> Color(0xBF1C1C1E)
+        else -> Color(0xD4FFFFFF)
     }
     val glassSurfaceDense = when {
         isAmoled -> Color(0xF5000000)
-        useDark -> palette.surfaceScale.tone10.copy(alpha = 0.88f)
-        else -> Color(0xEDFAFBFD)
+        useDark -> Color(0xEB1C1C1E)
+        else -> Color(0xF2F6F7F9)
     }
     val glassWallpaperTint = when {
-        isAmoled -> accent.copy(alpha = 0.03f)
-        useDark -> palette.primaryScale.tone60.copy(alpha = 0.07f)
-        else -> palette.primaryScale.tone80.copy(alpha = 0.07f)
+        isAmoled -> Color.Transparent
+        useDark -> Color.White.copy(alpha = 0.03f)
+        else -> palette.primaryScale.tone80.copy(alpha = 0.04f)
     }
     val surfaceElevated = when {
         isAmoled -> Color.Black
-        useDark -> palette.surfaceScale.tone20
-        else -> Color.White
+        useDark -> Color(0xFF1C1C1E)
+        else -> Color(0xFFF6F7F9)
     }
 
-    val onSurface = if (useDark) Color(0xFFF4F6FA) else Color(0xFF141820)
-    val onSurfaceMuted = if (useDark) Color(0xFFAAB4C4) else Color(0xFF535D6E)
-    // Hairline border 8-12% white in dark; subtle crisp frost edge on light
+    val onSurface = if (useDark) Color(0xFFF5F6F8) else Color(0xFF121417)
+    val onSurfaceMuted = if (useDark) Color(0xFF9EA4B0) else Color(0xFF636B78)
     val hairlineStroke = when {
-        isAmoled -> Color.White.copy(alpha = 0.11f)
-        useDark -> Color.White.copy(alpha = 0.11f)
-        else -> Color.White.copy(alpha = 0.42f)
+        isAmoled -> Color.White.copy(alpha = 0.10f)
+        useDark -> Color.White.copy(alpha = 0.09f)
+        else -> Color.Black.copy(alpha = 0.06f)
     }
-    // 1dp top-edge highlight gradient peak (20-30% white in dark, crisp specular in light)
-    val topHighlight = if (useDark) Color.White.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.65f)
+    val topHighlight = if (useDark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.72f)
 
-    // Independent top & bottom luminance contrast so bright-sky / dark-ridge wallpapers stay >= 4.5:1
+    // Independent top & bottom luminance contrast so bright light themes stay >= 4.5:1
     val topLightText = palette.topLuminance < 0.48f || useDark
-    val homeTextColor = if (topLightText) Color(0xFFF7F9FC) else Color(0xFF12161E)
-    val homeTextShadow = if (topLightText) Color.Black.copy(alpha = 0.48f) else Color.White.copy(alpha = 0.45f)
+    val homeTextColor = if (topLightText) Color(0xFFFCFDFF) else Color(0xFF121417)
+    val homeTextShadow = if (topLightText) Color.Black.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.40f)
 
     val bottomLightText = palette.bottomLuminance < 0.48f || useDark
-    val homeLabelColor = if (bottomLightText) Color(0xFFF9FBFF) else Color(0xFF12161E)
-    val homeLabelShadow = if (bottomLightText) Color.Black.copy(alpha = 0.62f) else Color.White.copy(alpha = 0.55f)
+    val homeLabelColor = if (bottomLightText) Color(0xFFFCFDFF) else Color(0xFF121417)
+    val homeLabelShadow = if (bottomLightText) Color.Black.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.48f)
 
-    val topScrimAlpha = ContrastValidator.requiredScrimAlphaForText(palette.topLuminance, topLightText)
-    val botScrimAlpha = ContrastValidator.requiredScrimAlphaForText(palette.bottomLuminance, bottomLightText)
-    val topScrimTint = if (topLightText) Color(0xFF06090F) else Color(0xFFF2F5FA)
-    val botScrimTint = if (bottomLightText) Color(0xFF06090F) else Color(0xFFF2F5FA)
+    val topScrimAlpha = ContrastValidator.requiredScrimAlphaForText(palette.topLuminance, topLightText) * 0.72f
+    val botScrimAlpha = ContrastValidator.requiredScrimAlphaForText(palette.bottomLuminance, bottomLightText) * 0.72f
+    val topScrimTint = if (topLightText) Color(0xFF06090F) else Color(0xFFF4F6FA)
+    val botScrimTint = if (bottomLightText) Color(0xFF06090F) else Color(0xFFF4F6FA)
 
     return LumenColors(
         isDark = useDark,
@@ -244,7 +242,7 @@ fun buildLumenColors(
         homeLabelShadow = homeLabelShadow,
         topScrimColor = topScrimTint.copy(alpha = topScrimAlpha),
         bottomScrimColor = botScrimTint.copy(alpha = botScrimAlpha),
-        danger = if (useDark) Color(0xFFFF7A7A) else Color(0xFFC93B3B)
+        danger = Color(0xFFEF4444)
     )
 }
 

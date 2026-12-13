@@ -123,6 +123,20 @@ fun WidgetContainerView(
                         )
                     }
                 },
+                update = { container ->
+                    if (hostView.parent !== container) {
+                        (hostView.parent as? ViewGroup)?.removeView(hostView)
+                        container.removeAllViews()
+                        container.addView(
+                            hostView,
+                            FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        )
+                    }
+                    container.invalidateOutline()
+                },
                 modifier = Modifier.fillMaxSize()
             )
         } else {

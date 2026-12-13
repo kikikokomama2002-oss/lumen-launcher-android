@@ -9,6 +9,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -77,13 +79,21 @@ interface LauncherDao {
         AppCustomizationEntity::class,
         SmartFeedCardEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 abstract class LumenDatabase : RoomDatabase() {
     abstract fun launcherDao(): LauncherDao
 
     companion object {
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "ALTER TABLE home_items ADD COLUMN folderColor TEXT NOT NULL DEFAULT 'WHITE'"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: LumenDatabase? = null
 
@@ -94,7 +104,7 @@ abstract class LumenDatabase : RoomDatabase() {
                     LumenDatabase::class.java,
                     "lumen_launcher.db"
                 )
-                    .fallbackToDestructiveMigration()
+                    .addMigrations(MIGRATION_1_2)
                     .build()
                     .also { INSTANCE = it }
             }
