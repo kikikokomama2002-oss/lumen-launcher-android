@@ -172,8 +172,8 @@ fun SmartFeedPage(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .animateItem(
-                        placementSpec = LumenMotion.fluid(speed, reducedMotion)
+                    .animateItemPlacement(
+                        animationSpec = LumenMotion.fluid(speed, reducedMotion)
                     )
                     .graphicsLayer {
                         scaleX = cardScale
@@ -419,7 +419,7 @@ fun SmartFeedPage(
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.Baseline
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
                                                 text = "${telemetry.batteryPercent}%",

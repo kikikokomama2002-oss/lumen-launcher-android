@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.content.pm.LauncherApps
 import android.os.Bundle
 import android.os.UserManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -128,8 +129,17 @@ class PinConfirmActivity : ComponentActivity() {
                                     text = "Add",
                                     onClick = {
                                         scope.launch {
-                                            withContext(Dispatchers.IO) {
-                                                persistPinRequest(request, launcherApps, userManager, label, container)
+                                            val failure = runCatching {
+                                                withContext(Dispatchers.IO) {
+                                                    persistPinRequest(request, userManager, label, container)
+                                                }
+                                            }.exceptionOrNull()
+                                            if (failure != null) {
+                                                Toast.makeText(
+                                                    this@PinConfirmActivity,
+                                                    "Could not add item to Lumen Home",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
                                             }
                                             finish()
                                         }
@@ -147,13 +157,14 @@ class PinConfirmActivity : ComponentActivity() {
 
     private suspend fun persistPinRequest(
         request: LauncherApps.PinItemRequest,
-        @Suppress("UNUSED_PARAMETER") launcherApps: LauncherApps,
         userManager: UserManager,
         label: String,
         container: com.lumen.launcher.LumenAppContainer
     ) {
         val prefs = container.preferencesStore.preferences.first()
         val current = container.layoutRepository.homeItemsFlow.first()
+        require(!prefs.lockHomeLayout) { "Home screen layout is locked" }
+        require(prefs.gridColumns > 0 && prefs.gridRows > 0) { "Invalid home grid" }
 
         when (request.requestType) {
             LauncherApps.PinItemRequest.REQUEST_TYPE_SHORTCUT -> {
@@ -175,30 +186,36 @@ class PinConfirmActivity : ComponentActivity() {
             }
             LauncherApps.PinItemRequest.REQUEST_TYPE_APPWIDGET -> {
                 val info = request.getAppWidgetProviderInfo(this) ?: return
-                val widgetId = container.appWidgetHost.allocateAppWidgetId()
-                val extras = Bundle().apply {
-                    putInt(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
-                }
-                if (!request.accept(extras)) {
-                    container.appWidgetHost.deleteAppWidgetId(widgetId)
-                    return
-                }
                 val spanX = ((info.minWidth + 30) / 70).coerceIn(1, prefs.gridColumns)
                 val spanY = ((info.minHeight + 30) / 70).coerceIn(1, prefs.gridRows)
                 val cell = GridPlacementEngine.findFirstAvailableCell(
                     current, prefs.gridColumns, prefs.gridRows, spanX, spanY
                 )
-                val item = HomeItem.Widget(
-                    id = "widget_${UUID.randomUUID()}",
-                    pageIndex = cell.pageIndex,
-                    cellX = cell.x,
-                    cellY = cell.y,
-                    spanX = spanX,
-                    spanY = spanY,
-                    appWidgetId = widgetId,
-                    providerComponent = info.provider.flattenToString()
-                )
-                container.layoutRepository.saveLayout(current + item)
+                val widgetId = container.appWidgetHost.allocateAppWidgetId()
+                try {
+                    val extras = Bundle().apply {
+                        putInt(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+                    }
+                    if (!request.accept(extras)) {
+                        container.appWidgetHost.deleteAppWidgetId(widgetId)
+                        return
+                    }
+
+                    val item = HomeItem.Widget(
+                        id = "widget_${UUID.randomUUID()}",
+                        pageIndex = cell.pageIndex,
+                        cellX = cell.x,
+                        cellY = cell.y,
+                        spanX = spanX,
+                        spanY = spanY,
+                        appWidgetId = widgetId,
+                        providerComponent = info.provider.flattenToString()
+                    )
+                    container.layoutRepository.saveLayout(current + item)
+                } catch (error: Throwable) {
+                    runCatching { container.appWidgetHost.deleteAppWidgetId(widgetId) }
+                    throw error
+                }
             }
         }
     }

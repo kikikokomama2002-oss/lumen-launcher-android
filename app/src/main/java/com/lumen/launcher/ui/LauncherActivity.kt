@@ -2,6 +2,7 @@ package com.lumen.launcher.ui
 
 import android.Manifest
 import android.app.Activity
+import android.app.KeyguardManager
 import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.graphics.Color
@@ -35,6 +36,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.lumen.launcher.LumenApplication
 import com.lumen.launcher.domain.model.AppEntry
 import com.lumen.launcher.domain.model.DrawerSortMode
@@ -107,7 +109,7 @@ class LauncherActivity : FragmentActivity() {
     private val exportBackupLauncher =
         registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
             if (uri == null) return@registerForActivityResult
-            kotlinx.coroutines.MainScope().launch {
+            lifecycleScope.launch {
                 val payload = viewModel.exportBackupJson()
                 contentResolver.openOutputStream(uri)?.use { it.write(payload.toByteArray()) }
                 Toast.makeText(this@LauncherActivity, "Layout exported", Toast.LENGTH_SHORT).show()
@@ -117,7 +119,7 @@ class LauncherActivity : FragmentActivity() {
     private val importBackupLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri == null) return@registerForActivityResult
-            kotlinx.coroutines.MainScope().launch {
+            lifecycleScope.launch {
                 val raw = contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
                 val ok = viewModel.restoreBackupJson(raw)
                 Toast.makeText(
@@ -547,10 +549,19 @@ class LauncherActivity : FragmentActivity() {
     private fun authenticateAndLaunch(app: AppEntry, bounds: android.graphics.Rect?) {
         val mgr = BiometricManager.from(this)
         val canAuth = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            mgr.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+            mgr.canAuthenticate(
+                BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            )
         } else {
             @Suppress("DEPRECATION")
-            mgr.canAuthenticate()
+            val biometricAvailable = mgr.canAuthenticate() == BiometricManager.BIOMETRIC_SUCCESS
+            val deviceSecure = (getSystemService(KEYGUARD_SERVICE) as KeyguardManager).isDeviceSecure
+            if (biometricAvailable || deviceSecure) {
+                BiometricManager.BIOMETRIC_SUCCESS
+            } else {
+                BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED
+            }
         }
         if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) {
             Toast.makeText(

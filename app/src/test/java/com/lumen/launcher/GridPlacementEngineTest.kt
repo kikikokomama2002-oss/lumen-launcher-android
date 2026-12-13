@@ -229,4 +229,43 @@ class GridPlacementEngineTest {
         assertEquals(null, result)
     }
 
+    @Test
+    fun `dropItemInDock safely ignores zero dock capacity`() {
+        val app = appItem("a", 0, 1, 2)
+        val result = GridPlacementEngine.dropItemInDock(
+            items = listOf(app),
+            draggedId = "a",
+            targetDockIndex = 0,
+            dockCapacity = 0
+        )
+        assertEquals(listOf(app), result)
+    }
+
+    @Test
+    fun `deletePage removes its items and shifts later pages without changing dock`() {
+        val pageZero = appItem("p0", 0, 0, 2)
+        val pageOne = appItem("p1", 1, 0, 0)
+        val pageTwo = appItem("p2", 2, 0, 0)
+        val dock = appItem("dock", 0, 0, 0).copy(inDock = true, dockIndex = 0)
+        val result = GridPlacementEngine.deletePage(
+            listOf(pageZero, pageOne, pageTwo, dock),
+            pageToDelete = 1
+        )
+
+        assertEquals(listOf(pageZero, pageTwo.copy(pageIndex = 1), dock), result)
+    }
+
+    @Test
+    fun `findNearestFreeCell rejects negative page index`() {
+        val result = GridPlacementEngine.findNearestFreeCell(
+            items = emptyList(),
+            pageIndex = -1,
+            targetX = 0,
+            targetY = 0,
+            columns = 5,
+            rows = 6
+        )
+        assertEquals(null, result)
+    }
+
 }

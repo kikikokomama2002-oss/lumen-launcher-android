@@ -458,7 +458,8 @@ class LayoutRepository(private val dao: LauncherDao) {
         SmartFeedCardState(SmartFeedCardType.RECENT_APPS, 3, isCollapsed = false, isEnabled = true)
     )
 
-    private fun HomeItemEntity.toDomain(children: List<FolderChildEntity>): HomeItem? = when (type) {
+    private fun HomeItemEntity.toDomain(children: List<FolderChildEntity>): HomeItem? {
+        return when (type) {
         "APP" -> HomeItem.App(
             id = id, pageIndex = pageIndex, cellX = cellX, cellY = cellY,
             inDock = inDock, dockIndex = dockIndex,
@@ -497,5 +498,6 @@ class LayoutRepository(private val dao: LauncherDao) {
             placeholderUntilEpochMs = placeholderUntilEpochMs
         )
         else -> null
+        }
     }
 }

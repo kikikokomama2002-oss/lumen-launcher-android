@@ -88,7 +88,7 @@ object GridPlacementEngine {
         spanY: Int = 1,
         excludeId: String? = null
     ): GridCell? {
-        if (columns <= 0 || rows <= 0) return null
+        if (pageIndex < 0 || columns <= 0 || rows <= 0) return null
         if (spanX !in 1..columns || spanY !in 1..rows) return null
 
         var bestCell: GridCell? = null
@@ -124,7 +124,7 @@ object GridPlacementEngine {
         val dragged = items.find { it.id == draggedId } ?: return items
         if (columns <= 0 || rows <= 0) return items
         if (dragged.spanX !in 1..columns || dragged.spanY !in 1..rows) return items
-        if (targetPage < 0) return items
+        if (targetPage < 0 || targetPage == Int.MAX_VALUE) return items
 
         val clampedX = targetX.coerceIn(0, columns - dragged.spanX)
         val clampedY = targetY.coerceIn(0, rows - dragged.spanY)
@@ -154,6 +154,7 @@ object GridPlacementEngine {
                 rectsOverlap(clampedX, clampedY, moved.spanX, moved.spanY, it.cellX, it.cellY, it.spanX, it.spanY)
         }
         for (collider in colliding) {
+            if (collider.spanX !in 1..columns || collider.spanY !in 1..rows) continue
             val free = findNearestFreeCell(
                 updated, targetPage, collider.cellX, collider.cellY,
                 columns, rows, collider.spanX, collider.spanY, excludeId = collider.id
@@ -174,6 +175,7 @@ object GridPlacementEngine {
     ): List<HomeItem> {
         val dragged = items.find { it.id == draggedId } ?: return items
         if (dragged is HomeItem.Widget) return items
+        if (dockCapacity <= 0) return items
         val clampedIndex = targetDockIndex.coerceIn(0, dockCapacity - 1)
         val existing = items.find { it.inDock && it.dockIndex == clampedIndex && it.id != draggedId }
 

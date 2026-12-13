@@ -745,7 +745,7 @@ fun AppDrawerSheet(
                             }
                         }
 
-                        AnimatedVisibility(
+                        this@Column.AnimatedVisibility(
                             visible = activeLetter != null,
                             enter = scaleIn(LumenMotion.snappy(speed, reducedMotion), initialScale = 0.7f) +
                                 fadeIn(LumenMotion.snappy(speed, reducedMotion)),

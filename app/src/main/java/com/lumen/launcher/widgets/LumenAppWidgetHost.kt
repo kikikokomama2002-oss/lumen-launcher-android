@@ -51,6 +51,7 @@ class LumenAppWidgetHost(private val context: Context) : AppWidgetHost(context, 
 
     suspend fun loadGroupedProviders(gridColumns: Int, gridRows: Int): List<GroupedWidgetProvider> =
         withContext(Dispatchers.IO) {
+            if (gridColumns <= 0 || gridRows <= 0) return@withContext emptyList()
             val pm = context.packageManager
             val providers = runCatching { appWidgetManager.installedProviders }.getOrDefault(emptyList())
             val density = DisplayMetrics.DENSITY_DEFAULT

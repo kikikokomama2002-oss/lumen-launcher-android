@@ -1,5 +1,6 @@
 package com.lumen.launcher.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
@@ -22,6 +23,7 @@ data class HomeItemEntity(
     val appWidgetId: Int,
     val shortcutId: String?,
     val placeholderUntilEpochMs: Long?,
+    @ColumnInfo(defaultValue = "'WHITE'")
     val folderColor: String = "WHITE"
 )
 

@@ -408,7 +408,7 @@ fun IconTile(
                 contentDescription = label
             )
 
-            AnimatedVisibility(
+            this@Column.AnimatedVisibility(
                 visible = showBadges && notificationCount > 0 && !isSelected,
                 enter = scaleIn(LumenMotion.snappy(speed, reducedMotion)) + fadeIn(LumenMotion.snappy(speed, reducedMotion)),
                 exit = scaleOut(LumenMotion.snappy(speed, reducedMotion)) + fadeOut(LumenMotion.snappy(speed, reducedMotion))

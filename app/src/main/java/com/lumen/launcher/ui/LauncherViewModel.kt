@@ -89,6 +89,12 @@ class LauncherViewModel(
     private val _events = MutableSharedFlow<LauncherUiEvent>(extraBufferCapacity = 8)
     val events = _events.asSharedFlow()
 
+    private fun rejectIfHomeLayoutLocked(): Boolean {
+        if (!uiState.value.preferences.lockHomeLayout) return false
+        _events.tryEmit(LauncherUiEvent.ShowMessage("Home screen layout is locked"))
+        return true
+    }
+
     private val _searchQuery = MutableStateFlow("")
     private val _selectedCategory = MutableStateFlow(AppCategory.ALL)
     private val _isEditMode = MutableStateFlow(false)
@@ -305,6 +311,7 @@ class LauncherViewModel(
     }
 
     fun addHomePage(): Int {
+        if (rejectIfHomeLayoutLocked()) return (uiState.value.pageCount - 1).coerceAtLeast(0)
         val next = (uiState.value.pageCount + 1).coerceAtMost(8)
         _minPageCount.value = next
         return next - 1
@@ -315,6 +322,7 @@ class LauncherViewModel(
     }
 
     fun renameFolder(folderId: String, newTitle: String) {
+        if (rejectIfHomeLayoutLocked()) return
         viewModelScope.launch {
             val updated = uiState.value.homeItems.map {
                 if (it is HomeItem.Folder && it.id == folderId) it.copy(title = newTitle.ifBlank { "Folder" })
@@ -325,6 +333,7 @@ class LauncherViewModel(
     }
 
     fun setFolderTint(folderId: String, tint: FolderTint) {
+        if (rejectIfHomeLayoutLocked()) return
         viewModelScope.launch {
             val updated = uiState.value.homeItems.map {
                 if (it is HomeItem.Folder && it.id == folderId) it.copy(folderTint = tint)
@@ -344,6 +353,7 @@ class LauncherViewModel(
     }
 
     fun groupSelectedIntoFolder() {
+        if (rejectIfHomeLayoutLocked()) return
         val selected = _selectedItemIds.value
         if (selected.size < 2) return
         viewModelScope.launch {
@@ -356,18 +366,29 @@ class LauncherViewModel(
     fun removeSelectedItems() {
         val selected = _selectedItemIds.value
         if (selected.isEmpty()) return
-        if (uiState.value.preferences.lockHomeLayout) {
-            _events.tryEmit(LauncherUiEvent.ShowMessage("Home screen layout is locked"))
-            return
-        }
+        if (rejectIfHomeLayoutLocked()) return
         viewModelScope.launch {
-            val next = uiState.value.homeItems.filterNot { it.id in selected }
-            container.layoutRepository.saveLayout(next)
-            _selectedItemIds.value = emptySet()
+            val current = uiState.value.homeItems
+            val removedWidgets = current
+                .filter { it.id in selected }
+                .filterIsInstance<HomeItem.Widget>()
+            val next = current.filterNot { it.id in selected }
+
+            runCatching { container.layoutRepository.saveLayout(next) }
+                .onSuccess {
+                    removedWidgets.forEach { widget ->
+                        runCatching { container.appWidgetHost.deleteAppWidgetId(widget.appWidgetId) }
+                    }
+                    _selectedItemIds.value = emptySet()
+                }
+                .onFailure {
+                    _events.tryEmit(LauncherUiEvent.ShowMessage("Could not remove selected items"))
+                }
         }
     }
 
     fun reorderHomePage(fromPage: Int, toPage: Int) {
+        if (rejectIfHomeLayoutLocked()) return
         viewModelScope.launch {
             val next = GridPlacementEngine.reorderPage(uiState.value.homeItems, fromPage, toPage)
             container.layoutRepository.saveLayout(next)
@@ -375,15 +396,31 @@ class LauncherViewModel(
     }
 
     fun deleteHomePage(pageIndex: Int) {
+        if (rejectIfHomeLayoutLocked()) return
         if (uiState.value.pageCount <= 1) return
+        if (pageIndex !in 0 until uiState.value.pageCount) return
         viewModelScope.launch {
-            val next = GridPlacementEngine.deletePage(uiState.value.homeItems, pageIndex)
-            _minPageCount.value = (uiState.value.pageCount - 1).coerceAtLeast(1)
-            container.layoutRepository.saveLayout(next)
+            val current = uiState.value.homeItems
+            val removedWidgets = current
+                .filter { !it.inDock && it.pageIndex == pageIndex }
+                .filterIsInstance<HomeItem.Widget>()
+            val next = GridPlacementEngine.deletePage(current, pageIndex)
+
+            runCatching { container.layoutRepository.saveLayout(next) }
+                .onSuccess {
+                    removedWidgets.forEach { widget ->
+                        runCatching { container.appWidgetHost.deleteAppWidgetId(widget.appWidgetId) }
+                    }
+                    _minPageCount.value = (uiState.value.pageCount - 1).coerceAtLeast(1)
+                }
+                .onFailure {
+                    _events.tryEmit(LauncherUiEvent.ShowMessage("Could not delete home page"))
+                }
         }
     }
 
     fun removeChildFromFolder(folderId: String, childId: String) {
+        if (rejectIfHomeLayoutLocked()) return
         viewModelScope.launch {
             val updated = uiState.value.homeItems.flatMap { item ->
                 if (item is HomeItem.Folder && item.id == folderId) {
@@ -418,6 +455,7 @@ class LauncherViewModel(
     }
 
     fun addAppToHome(app: AppEntry, preferredPage: Int) {
+        if (rejectIfHomeLayoutLocked()) return
         viewModelScope.launch {
             val prefs = uiState.value.preferences
             val current = uiState.value.homeItems
@@ -443,10 +481,7 @@ class LauncherViewModel(
     }
 
     fun dropItemOnGrid(draggedId: String, targetPage: Int, targetX: Int, targetY: Int) {
-        if (uiState.value.preferences.lockHomeLayout) {
-            _events.tryEmit(LauncherUiEvent.ShowMessage("Home screen layout is locked"))
-            return
-        }
+        if (rejectIfHomeLayoutLocked()) return
         viewModelScope.launch {
             val prefs = uiState.value.preferences
             val next = GridPlacementEngine.dropItemOnGrid(
@@ -463,10 +498,7 @@ class LauncherViewModel(
     }
 
     fun dropItemInDock(draggedId: String, targetDockIndex: Int) {
-        if (uiState.value.preferences.lockHomeLayout) {
-            _events.tryEmit(LauncherUiEvent.ShowMessage("Home screen layout is locked"))
-            return
-        }
+        if (rejectIfHomeLayoutLocked()) return
         viewModelScope.launch {
             val prefs = uiState.value.preferences
             val next = GridPlacementEngine.dropItemInDock(
@@ -480,21 +512,28 @@ class LauncherViewModel(
     }
 
     fun removeHomeItem(itemId: String) {
-        if (uiState.value.preferences.lockHomeLayout) {
-            _events.tryEmit(LauncherUiEvent.ShowMessage("Home screen layout is locked"))
-            return
-        }
+        if (rejectIfHomeLayoutLocked()) return
         viewModelScope.launch {
-            val item = uiState.value.homeItems.find { it.id == itemId }
-            if (item is HomeItem.Widget) {
-                runCatching { container.appWidgetHost.deleteAppWidgetId(item.appWidgetId) }
-            }
-            val next = uiState.value.homeItems.filterNot { it.id == itemId }
-            container.layoutRepository.saveLayout(next)
+            val current = uiState.value.homeItems
+            val item = current.find { it.id == itemId }
+            val next = current.filterNot { it.id == itemId }
+            runCatching { container.layoutRepository.saveLayout(next) }
+                .onSuccess {
+                    if (item is HomeItem.Widget) {
+                        runCatching { container.appWidgetHost.deleteAppWidgetId(item.appWidgetId) }
+                    }
+                }
+                .onFailure {
+                    _events.tryEmit(LauncherUiEvent.ShowMessage("Could not remove item"))
+                }
         }
     }
 
     fun addWidgetToHome(appWidgetId: Int, providerComponent: String, spanX: Int, spanY: Int, pageIndex: Int) {
+        if (rejectIfHomeLayoutLocked()) {
+            runCatching { container.appWidgetHost.deleteAppWidgetId(appWidgetId) }
+            return
+        }
         viewModelScope.launch {
             val prefs = uiState.value.preferences
             val current = uiState.value.homeItems
@@ -502,6 +541,12 @@ class LauncherViewModel(
             if (appWidgetId < 0 || providerComponent.isBlank()) {
                 runCatching { container.appWidgetHost.deleteAppWidgetId(appWidgetId) }
                 _events.tryEmit(LauncherUiEvent.ShowMessage("Invalid widget"))
+                return@launch
+            }
+
+            if (prefs.gridColumns <= 0 || prefs.gridRows <= 0) {
+                runCatching { container.appWidgetHost.deleteAppWidgetId(appWidgetId) }
+                _events.tryEmit(LauncherUiEvent.ShowMessage("Invalid home grid"))
                 return@launch
             }
 
@@ -544,10 +589,7 @@ class LauncherViewModel(
     }
 
     fun resizeWidget(widgetId: String, newSpanX: Int, newSpanY: Int) {
-        if (uiState.value.preferences.lockHomeLayout) {
-            _events.tryEmit(LauncherUiEvent.ShowMessage("Home screen layout is locked"))
-            return
-        }
+        if (rejectIfHomeLayoutLocked()) return
         viewModelScope.launch {
             val prefs = uiState.value.preferences
             val next = GridPlacementEngine.resizeWidget(
@@ -682,23 +724,34 @@ class LauncherViewModel(
     suspend fun restoreBackupJson(rawJson: String): Boolean {
         return runCatching {
             val payload = json.decodeFromString<LauncherBackupPayload>(rawJson)
-            container.preferencesStore.update { payload.preferences }
+            require(payload.version in 1..2) { "Unsupported backup version" }
+            val existingWidgets = uiState.value.homeItems.filterIsInstance<HomeItem.Widget>()
             container.layoutRepository.restoreBackup(payload)
+            container.preferencesStore.update { payload.preferences }
+            existingWidgets.forEach { widget ->
+                runCatching { container.appWidgetHost.deleteAppWidgetId(widget.appWidgetId) }
+            }
             true
         }.getOrDefault(false)
     }
 
     fun resetToDefaults() {
         viewModelScope.launch {
-            uiState.value.homeItems.filterIsInstance<HomeItem.Widget>().forEach { widget ->
-                runCatching { container.appWidgetHost.deleteAppWidgetId(widget.appWidgetId) }
+            val existingWidgets = uiState.value.homeItems.filterIsInstance<HomeItem.Widget>()
+            runCatching {
+                container.layoutRepository.clearLayout()
+                existingWidgets.forEach { widget ->
+                    runCatching { container.appWidgetHost.deleteAppWidgetId(widget.appWidgetId) }
+                }
+                container.preferencesStore.resetAll()
+                val apps = mergedAppsFlow.value
+                container.layoutRepository.seedInitialHomeIfEmpty(apps, 5, 5, 5)
+            }.onSuccess {
+                _minPageCount.value = 2
+                _selectedItemIds.value = emptySet()
+            }.onFailure {
+                _events.tryEmit(LauncherUiEvent.ShowMessage("Could not reset Lumen"))
             }
-            _minPageCount.value = 2
-            _selectedItemIds.value = emptySet()
-            container.preferencesStore.resetAll()
-            container.layoutRepository.clearLayout()
-            val apps = mergedAppsFlow.value
-            container.layoutRepository.seedInitialHomeIfEmpty(apps, 5, 5, 5)
         }
     }
 
